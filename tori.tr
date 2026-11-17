@@ -6556,6 +6556,28 @@ fn rt_any_open() -> bool {
     }
     return false
 }
+// ---- clipboard, common part: our copy of the text (what was put there, or what was got last)
+const RT_CLIPMAX = 0x30000               // 192 KB of UTF-8
+var rt_clip: *u8
+var rt_clipn: i64
+
+fn rt_clip_put(s: str) {
+    if rt_clip == null { rt_clip = rt_alloc(RT_CLIPMAX) }
+    if rt_clip == null { return }
+    var n = @as(i64, s.span)
+    if n > RT_CLIPMAX {
+        n = RT_CLIPMAX
+        for n > 0 && (s[n] & 0xC0) == 0x80 { n -= 1 }      // not in the middle of a character
+    }
+    for i in 0..n { rt_clip[i] = s[i] }
+    rt_clipn = n
+}
+
+fn rt_clip_str() -> str {
+    if rt_clip == null { return \"\" }
+    return rt_clip[0..rt_clipn]
+}
+
 "
 
 const RT_GUI_LIN = "// ---- windows, Linux: the X11 protocol over a socket (@sys)
@@ -7218,6 +7240,53 @@ fn rt_x_show(win: *Window) {             // PutImage in strips: a request no lon
 
 fn rt_i16(p: *u8, at: i64) -> i64 { return @as(i64, *@as(*i16, p + at)) }
 
+fn rt_x_event(b: *u8) {                  // one event from the server
+    ev := b[0] & 0x7F
+    switch ev {
+        2, 3 => {                                                                     // KeyPress, KeyRelease
+            win := rt_find(rt_r32(b, 12))
+            rt_key(win, @as(i64, rt_x_keys[b[1]]), ev == 2)
+            if ev == 2 && win != null { rt_x_type(win, @as(i64, b[1]), rt_r16(b, 28)) }
+        }
+        4, 5, 6 => {                                                                  // buttons, motion
+            win := rt_find(rt_r32(b, 12))
+            if win != null {
+                win.mx = rt_i16(b, 24)
+                win.my = rt_i16(b, 26)
+                var bit = 0
+                switch b[1] {
+                    1 => bit = MOUSE_LEFT
+                    2 => bit = MOUSE_MIDDLE
+                    3 => bit = MOUSE_RIGHT
+                    4 => if ev == 4 { win.wheel += 1 }
+                    5 => if ev == 4 { win.wheel -= 1 }
+                }
+                if ev == 4 { win.mb = win.mb | bit }
+                if ev == 5 { win.mb = win.mb & ~bit }
+            }
+        }
+        10 => {                                                                       // FocusOut: everything released
+            win := rt_find(rt_r32(b, 4))
+            if win != null {
+                for k in 0..256 { win.down[k] = false }
+                win.mb = 0
+            }
+        }
+        33 => if rt_r32(b, 8) != 0 && rt_r32(b, 12) == rt_x_del { rt_x_close(rt_find(rt_r32(b, 4))) }   // close button
+        17 => {                                                                       // DestroyNotify
+            win := rt_find(rt_r32(b, 8))
+            if win != null { win.open = false }
+        }
+        22 => {                                                                       // ConfigureNotify: new size
+            win := rt_find(rt_r32(b, 8))
+            if win != null && win.resize { rt_x_resize(win, rt_r16(b, 20), rt_r16(b, 22)) }
+        }
+        34 => if b[4] == 1 { rt_x_keymap(rt_x_kmin, rt_x_kmax) }                      // MappingNotify: the layout changed
+        29 => if rt_r32(b, 12) == rt_x_clipa { rt_x_cown = false }                   // SelectionClear: the clipboard is someone else's now
+        30 => rt_x_selreq(b)                                                          // SelectionRequest
+    }
+}
+
 // show all windows, wait ~1/60 s, process events -> whether at least one window is open
 fn frame() -> bool {
     if rt_x_fd == 0 { return false }
@@ -7244,54 +7313,141 @@ fn frame() -> bool {
             break
         }
         if b[0] == 1 { rt_x_recv(b + 32, rt_r32(b, 4) * 4) }
-        ev := b[0] & 0x7F
-        switch ev {
-            2, 3 => {                                                                     // KeyPress, KeyRelease
-                win := rt_find(rt_r32(b, 12))
-                rt_key(win, @as(i64, rt_x_keys[b[1]]), ev == 2)
-                if ev == 2 && win != null { rt_x_type(win, @as(i64, b[1]), rt_r16(b, 28)) }
-            }
-            4, 5, 6 => {                                                                  // buttons, motion
-                win := rt_find(rt_r32(b, 12))
-                if win != null {
-                    win.mx = rt_i16(b, 24)
-                    win.my = rt_i16(b, 26)
-                    var bit = 0
-                    switch b[1] {
-                        1 => bit = MOUSE_LEFT
-                        2 => bit = MOUSE_MIDDLE
-                        3 => bit = MOUSE_RIGHT
-                        4 => if ev == 4 { win.wheel += 1 }
-                        5 => if ev == 4 { win.wheel -= 1 }
-                    }
-                    if ev == 4 { win.mb = win.mb | bit }
-                    if ev == 5 { win.mb = win.mb & ~bit }
-                }
-            }
-            10 => {                                                                       // FocusOut: everything released
-                win := rt_find(rt_r32(b, 4))
-                if win != null {
-                    for k in 0..256 { win.down[k] = false }
-                    win.mb = 0
-                }
-            }
-            33 => if rt_r32(b, 8) != 0 && rt_r32(b, 12) == rt_x_del { rt_x_close(rt_find(rt_r32(b, 4))) }   // close button
-            17 => {                                                                       // DestroyNotify
-                win := rt_find(rt_r32(b, 8))
-                if win != null { win.open = false }
-            }
-            22 => {                                                                       // ConfigureNotify: new size
-                win := rt_find(rt_r32(b, 8))
-                if win != null && win.resize { rt_x_resize(win, rt_r16(b, 20), rt_r16(b, 22)) }
-            }
-            34 => if b[4] == 1 { rt_x_keymap(rt_x_kmin, rt_x_kmax) }                      // MappingNotify: the layout changed
-        }
+        rt_x_event(b)
     }
     if rt_x_dead {
         for i in 0..rt_nw { rt_wl[i].open = false }
     }
     return rt_any_open()
 }
+// ---- clipboard, Linux: the CLIPBOARD selection as UTF8_STRING (STRING is accepted too)
+var rt_x_clipa: i64                      // the CLIPBOARD atom; 0 — not looked up yet
+var rt_x_targ: i64                       // TARGETS
+var rt_x_cprop: i64                      // our property for incoming text
+var rt_x_cown: bool                      // the clipboard is ours: requests are answered from rt_clip
+
+fn rt_x_clipwin() -> i64 {               // a window to own and receive the clipboard | 0
+    if rt_x_fd == 0 || rt_x_dead { return 0 }
+    var wid = 0
+    for i in 0..rt_nw {
+        if wid == 0 && rt_wl[i].open { wid = rt_wl[i].sys }
+    }
+    if wid != 0 && rt_x_clipa == 0 {
+        rt_x_clipa = rt_x_atom(\"CLIPBOARD\")
+        rt_x_targ = rt_x_atom(\"TARGETS\")
+        rt_x_cprop = rt_x_atom(\"TORI_CLIP\")
+    }
+    if rt_x_clipa == 0 { return 0 }
+    return wid
+}
+
+// put text on the system clipboard (up to 192 KB of UTF-8); it stays there while the program runs
+fn clip_set(s: str) {
+    rt_clip_put(s)
+    wid := rt_x_clipwin()
+    if wid == 0 || rt_clip == null { return }
+    b := rt_x_buf
+    b[0] = 22                            // SetSelectionOwner
+    b[1] = 0
+    rt_w16(b, 2, 4)
+    rt_w32(b, 4, wid)
+    rt_w32(b, 8, rt_x_clipa)
+    rt_w32(b, 12, 0)                     // CurrentTime
+    rt_x_send(b, 16)
+    rt_x_cown = true
+}
+
+// text from the system clipboard | \"\" (lives until the next clip_get / clip_set)
+fn clip_get() -> str {
+    wid := rt_x_clipwin()
+    if wid == 0 || rt_x_cown { return rt_clip_str() }
+    b := rt_x_buf
+    b[0] = 24                            // ConvertSelection: the owner puts the text into our property
+    b[1] = 0
+    rt_w16(b, 2, 6)
+    rt_w32(b, 4, wid)
+    rt_w32(b, 8, rt_x_clipa)
+    rt_w32(b, 12, rt_x_utf8)
+    rt_w32(b, 16, rt_x_cprop)
+    rt_w32(b, 20, 0)
+    rt_x_send(b, 24)
+    var ok = false
+    var waits = 0
+    var pfd: [2]u32
+    for waits < 100 && !rt_x_dead {      // SelectionNotify within a second; other events go on as usual
+        pfd[0] = @as(u32, rt_x_fd)
+        pfd[1] = 1
+        if @sys(7, &pfd, 1, 10) <= 0 {
+            waits += 1
+            continue
+        }
+        if !rt_x_recv(b, 32) {
+            rt_x_dead = true
+            break
+        }
+        if b[0] == 1 {
+            rt_x_recv(b + 32, rt_r32(b, 4) * 4)
+            continue
+        }
+        if (b[0] & 0x7F) == 31 && rt_r32(b, 8) == wid {
+            ok = rt_r32(b, 20) != 0
+            break
+        }
+        rt_x_event(b)
+    }
+    if !ok { return \"\" }
+    b[0] = 20                            // GetProperty, deleting it
+    b[1] = 1
+    rt_w16(b, 2, 6)
+    rt_w32(b, 4, wid)
+    rt_w32(b, 8, rt_x_cprop)
+    rt_w32(b, 12, 0)                     // any type
+    rt_w32(b, 16, 0)
+    rt_w32(b, 20, RT_CLIPMAX / 4)
+    rt_x_send(b, 24)
+    if !rt_x_reply() || b[1] != 8 { return \"\" }            // not text (INCR — too big)
+    rt_clip_put(b[32..32 + rt_r32(b, 16)])
+    return rt_clip_str()
+}
+
+fn rt_x_selreq(b: *u8) {                 // SelectionRequest: another program pastes our text
+    tm := rt_r32(b, 4)
+    req := rt_r32(b, 12)
+    sel := rt_r32(b, 16)
+    tgt := rt_r32(b, 20)
+    var prop = rt_r32(b, 24)
+    if prop == 0 { prop = tgt }          // old clients
+    if !rt_x_cown || sel != rt_x_clipa || rt_clip == null {
+        prop = 0
+    } else if tgt == rt_x_targ {
+        var a: [4]u32
+        a[0] = @as(u32, rt_x_targ)
+        a[1] = @as(u32, rt_x_utf8)
+        a[2] = 31                        // STRING
+        rt_x_prop(req, prop, 4, 32, @as(*u8, &a), 3)       // ATOM
+    } else if tgt == rt_x_utf8 || tgt == 31 {
+        var n = rt_clipn
+        lim := (rt_x_maxreq - 8) * 4
+        if n > lim { n = lim }
+        rt_x_prop(req, prop, tgt, 8, rt_clip, n)
+    } else {
+        prop = 0                         // a format we don't have
+    }
+    b[0] = 25                            // SendEvent: SelectionNotify to the requestor
+    b[1] = 0
+    rt_w16(b, 2, 11)
+    rt_w32(b, 4, req)
+    rt_w32(b, 8, 0)
+    for i in 0..32 { b[12 + i] = 0 }
+    b[12] = 31
+    rt_w32(b, 16, tm)
+    rt_w32(b, 20, req)
+    rt_w32(b, 24, sel)
+    rt_w32(b, 28, tgt)
+    rt_w32(b, 32, prop)
+    rt_x_send(b, 44)
+}
+
 "
 
 const RT_GUI_WIN = "// ---- windows, Windows: USER32 and GDI32 through @win
@@ -7508,4 +7664,72 @@ fn frame() -> bool {
     }
     return rt_any_open()
 }
+// ---- clipboard, Windows: CF_UNICODETEXT, \\n <-> \\r\\n
+var rt_wtmp: *u8                         // the text with \\r\\n
+
+// put text on the system clipboard (up to 192 KB of UTF-8)
+fn clip_set(s: str) {
+    rt_clip_put(s)
+    if rt_clip == null { return }
+    if rt_wtmp == null { rt_wtmp = rt_alloc(RT_CLIPMAX * 2) }
+    if rt_wtmp == null { return }
+    var n = 0
+    for i in 0..rt_clipn {
+        if rt_clip[i] == 10 && (i == 0 || rt_clip[i - 1] != 13) {
+            rt_wtmp[n] = 13
+            n += 1
+        }
+        rt_wtmp[n] = rt_clip[i]
+        n += 1
+    }
+    var owner = 0
+    for i in 0..rt_nw {
+        if owner == 0 && rt_wl[i].open { owner = rt_wl[i].sys }
+    }
+    if @as(u32, @win(\"USER32.OpenClipboard\", owner)) == 0 { return }
+    @win(\"USER32.EmptyClipboard\")
+    var k = 0                            // UTF-16 units: the block is exactly the text and its NUL
+    if n > 0 { k = @as(i64, @as(u32, @win(\"MultiByteToWideChar\", 65001, 0, rt_wtmp, n, 0, 0))) }
+    h := @win(\"GlobalAlloc\", 2, k * 2 + 2)                 // GMEM_MOVEABLE
+    if h != 0 {
+        w := @as(*u8, @win(\"GlobalLock\", h))
+        if w != null {
+            if k > 0 { @win(\"MultiByteToWideChar\", 65001, 0, rt_wtmp, n, w, k) }
+            rt_w16(w, k * 2, 0)
+            @win(\"GlobalUnlock\", h)
+            if @win(\"USER32.SetClipboardData\", 13, h) == 0 { @win(\"GlobalFree\", h) }
+        } else {
+            @win(\"GlobalFree\", h)
+        }
+    }
+    @win(\"USER32.CloseClipboard\")
+}
+
+// text from the system clipboard | \"\" (lives until the next clip_get / clip_set)
+fn clip_get() -> str {
+    if rt_clip == null { rt_clip = rt_alloc(RT_CLIPMAX) }
+    if rt_clip == null { return \"\" }
+    if @as(u32, @win(\"USER32.OpenClipboard\", 0)) == 0 { return rt_clip_str() }
+    var n = 0
+    h := @win(\"USER32.GetClipboardData\", 13)
+    if h != 0 {
+        w := @as(*u16, @win(\"GlobalLock\", h))
+        if w != null {
+            var len = 0
+            for len < RT_CLIPMAX / 3 && w[len] != 0 { len += 1 }     // UTF-8: at most 3 bytes per unit
+            if len > 0 { n = @as(i64, @as(u32, @win(\"WideCharToMultiByte\", 65001, 0, w, len, rt_clip, RT_CLIPMAX, 0, 0))) }
+            @win(\"GlobalUnlock\", h)
+        }
+    }
+    @win(\"USER32.CloseClipboard\")
+    var k = 0
+    for i in 0..n {
+        if rt_clip[i] == 13 && i + 1 < n && rt_clip[i + 1] == 10 { continue }
+        rt_clip[k] = rt_clip[i]
+        k += 1
+    }
+    rt_clipn = k
+    return rt_clip_str()
+}
+
 "

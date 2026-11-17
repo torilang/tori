@@ -56,7 +56,7 @@ Declaration order doesn't matter: functions, structs, enums, constants and globa
 
 No keyword is longer than 8 bytes: the lexer recognizes a word with a single comparison of a 64-bit register. Keywords can't be used as names of variables, fields, functions or methods.
 
-A program that calls `window(` gets the built-in names `window`, `window_dpi`, `frame`, `Window`, `KEY_*` and `MOUSE_*`: declaring your own with those names is a "name already declared" error.
+A program that calls `window(` gets the built-in names `window`, `window_dpi`, `frame`, `clip_set`, `clip_get`, `Window`, `KEY_*` and `MOUSE_*`: declaring your own with those names is a "name already declared" error.
 
 ## Types
 
@@ -190,6 +190,7 @@ When in doubt, use parentheses.
 | `window("title", w, h)` | opens a window (up to 16), returns a `*Window`: pixels `px` (`0xRRGGBB`), `open`, mouse `mx` `my` `mb` `wheel`, keys `down[k]` `hit[k]`, typed text `text[0..ntext]` (UTF-8), `resize = true` makes it resizable |
 | `window_dpi()` | screen scale: `96` is 100 %, `144` is 150 % |
 | `frame()` | shows all windows, waits ~1/60 s, processes events; `false` once all windows are closed |
+| `clip_set(s)`, `clip_get()` | the system clipboard: put text, get text (`""` if none) |
 
 Integers, floats, `bool`, `str`, `enum` (as its number) and pointers (as an address) can be printed. End of input and an empty line both give `.span == 0`. [Chapter 6](06-io.md), windows are [there too](06-io.md#windows-window-and-frame).
 

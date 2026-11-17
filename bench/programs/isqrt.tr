@@ -1,0 +1,19 @@
+fn isqrt(n: i64) -> i64 {
+    if n < 2 {
+        return n
+    }
+    var x = n
+    var y = (x + 1) / 2
+    for y < x {
+        x = y
+        y = (x + n / x) / 2
+    }
+    return x
+}
+fn main() {
+    var s = 0
+    for i in 0..100000 {
+        s = s + isqrt(i * 1000)
+    }
+    say("isqrt", " ", s)
+}

@@ -1,0 +1,829 @@
+// Snake for the terminal: menu, four difficulty levels, a skin shop paid with XP,
+// and a save file. The field wraps around (no walls). Linux only: raw terminal mode via @sys.
+//   tori run coolsnake.tr
+const W = 20
+const H = 15
+const MAX_LEN = 300
+
+const STATE_MENU = 0
+const STATE_PLAY = 1
+const STATE_SKINS = 2
+
+const DIR_UP = 0
+const DIR_RIGHT = 1
+const DIR_DOWN = 2
+const DIR_LEFT = 3
+
+const SYS_READ = 0
+const SYS_WRITE = 1
+const SYS_OPEN = 2
+const SYS_CLOSE = 3
+const SYS_POLL = 7
+const SYS_IOCTL = 16
+const SYS_CLOCK_GETTIME = 228
+
+const O_RDONLY = 0
+const O_WRONLY_CREAT_TRUNC = 0x241
+const SAVE_MAGIC = 0x544F5249534E4B31
+
+const TCGETS = 0x5401
+const TCSETS = 0x5402
+
+struct Timespec {
+    sec: i64
+    nsec: i64
+}
+
+struct Pollfd {
+    fd: i32
+    events: i16
+    revents: i16
+}
+
+struct SaveData {
+    magic: i64
+    xp: i64
+    best: i64
+    mask: i64
+    skin: i64
+    diff: i64
+}
+
+struct Game {
+    state: i64
+    last_state: i64
+    menu_cur: i64
+    skin_cur: i64
+    diff: i64
+    skin: i64
+    skin_mask: i64
+    xp: i64
+    run_xp: i64
+    best: i64
+    sx: [300]i64
+    sy: [300]i64
+    len: i64
+    dir: i64
+    q0: i64
+    q1: i64
+    qlen: i64
+    ax: i64
+    ay: i64
+    score: i64
+    rng: u64
+    tick_ms: i64
+    anim: i64
+    dead: bool
+    won: bool
+    quit: bool
+    paused: bool
+    old_tio: [64]u8
+    frame: [24576]u8
+    flen: i64
+}
+
+fn now_ms() -> i64 {
+    var ts = Timespec { }
+    @sys(SYS_CLOCK_GETTIME, 1, &ts)
+    return ts.sec * 1000 + ts.nsec / 1000000
+}
+
+fn rand_next(g: *Game) -> u64 {
+    var x = g.rng
+    x = x ^ x << 13
+    x = x ^ x >> 7
+    x = x ^ x << 17
+    g.rng = x
+    return x
+}
+
+fn put_ch(g: *Game, ch: u8) {
+    g.frame[g.flen] = ch
+    g.flen = g.flen + 1
+}
+
+fn put_str(g: *Game, s: str) {
+    for i in 0..s.span {
+        g.frame[g.flen] = s[i]
+        g.flen = g.flen + 1
+    }
+}
+
+fn put_int(g: *Game, v: i64) {
+    if v == 0 {
+        put_ch(g, '0')
+        return
+    }
+    var n = v
+    if n < 0 {
+        put_ch(g, '-')
+        n = -n
+    }
+    var tmp: [24]u8
+    var k: i64 = 0
+    for n > 0 {
+        tmp[k] = @as(u8, n % 10 + '0')
+        n = n / 10
+        k = k + 1
+    }
+    for k > 0 {
+        k = k - 1
+        put_ch(g, tmp[k])
+    }
+}
+
+fn diff_name(d: i64) -> str {
+    switch d {
+        0 => return "Chill"
+        1 => return "Classic"
+        2 => return "Hardcore"
+        3 => return "Insane"
+    }
+    return "?"
+}
+
+fn diff_xp(d: i64) -> i64 {
+    switch d {
+        0 => return 10
+        1 => return 20
+        2 => return 35
+        3 => return 60
+    }
+    return 10
+}
+
+fn diff_start_ms(d: i64) -> i64 {
+    switch d {
+        0 => return 150
+        1 => return 115
+        2 => return 85
+        3 => return 60
+    }
+    return 115
+}
+
+fn diff_min_ms(d: i64) -> i64 {
+    switch d {
+        0 => return 90
+        1 => return 65
+        2 => return 45
+        3 => return 32
+    }
+    return 65
+}
+
+fn skin_name(s: i64) -> str {
+    switch s {
+        0 => return "Classic"
+        1 => return "Acid Toxic"
+        2 => return "Neon Cyberpunk"
+        3 => return "Fire Demon"
+        4 => return "Ice Ghost"
+        5 => return "RGB Rainbow"
+    }
+    return "?"
+}
+
+fn skin_cost(s: i64) -> i64 {
+    switch s {
+        0 => return 0
+        1 => return 40
+        2 => return 100
+        3 => return 200
+        4 => return 350
+        5 => return 600
+    }
+    return 9999
+}
+
+fn load_save(g: *Game) {
+    g.xp = 0
+    g.best = 0
+    g.skin_mask = 1
+    g.skin = 0
+    g.diff = 1
+
+    fd := @sys(SYS_OPEN, "/tmp/tori_snake_v1.sav\0", O_RDONLY, 0)
+    if fd >= 0 {
+        var sv = SaveData { }
+        n := @sys(SYS_READ, fd, &sv, 48)
+        @sys(SYS_CLOSE, fd)
+        if n == 48 && sv.magic == SAVE_MAGIC {
+            if sv.xp >= 0 { g.xp = sv.xp }
+            if sv.best >= 0 { g.best = sv.best }
+            g.skin_mask = sv.mask | 1
+            if sv.skin >= 0 && sv.skin < 6 { g.skin = sv.skin }
+            if sv.diff >= 0 && sv.diff < 4 { g.diff = sv.diff }
+            if (g.skin_mask & (1 << g.skin)) == 0 { g.skin = 0 }
+        }
+    }
+}
+
+fn write_save(g: *Game) {
+    var sv = SaveData {
+        magic: SAVE_MAGIC,
+        xp: g.xp,
+        best: g.best,
+        mask: g.skin_mask,
+        skin: g.skin,
+        diff: g.diff
+    }
+    fd := @sys(SYS_OPEN, "/tmp/tori_snake_v1.sav\0", O_WRONLY_CREAT_TRUNC, 420)
+    if fd >= 0 {
+        @sys(SYS_WRITE, fd, &sv, 48)
+        @sys(SYS_CLOSE, fd)
+    }
+}
+
+fn enable_raw(g: *Game) {
+    @sys(SYS_IOCTL, 0, TCGETS, &g.old_tio[0])
+    var raw: [64]u8
+    for i in 0..64 { raw[i] = g.old_tio[i] }
+    raw[12] = raw[12] & @as(u8, 244)
+    raw[22] = 0
+    raw[23] = 0
+    @sys(SYS_IOCTL, 0, TCSETS, &raw[0])
+    put("\e[?25l\e[2J\e[H")
+}
+
+fn restore_raw(g: *Game) {
+    @sys(SYS_IOCTL, 0, TCSETS, &g.old_tio[0])
+    put("\e[0m\e[?25h\e[2J\e[H")
+}
+
+fn spawn_apple(g: *Game) {
+    var fx: [300]i64
+    var fy: [300]i64
+    var cnt: i64 = 0
+    for y in 0..H {
+        for x in 0..W {
+            var busy = false
+            for i in 0..g.len {
+                if g.sx[i] == x && g.sy[i] == y {
+                    busy = true
+                    break
+                }
+            }
+            if !busy {
+                fx[cnt] = x
+                fy[cnt] = y
+                cnt = cnt + 1
+            }
+        }
+    }
+    if cnt == 0 {
+        g.won = true
+        return
+    }
+    idx := @as(i64, rand_next(g) % @as(u64, cnt))
+    g.ax = fx[idx]
+    g.ay = fy[idx]
+}
+
+fn init_game(g: *Game) {
+    g.len = 3
+    g.sx[0] = 10
+    g.sy[0] = 7
+    g.sx[1] = 9
+    g.sy[1] = 7
+    g.sx[2] = 8
+    g.sy[2] = 7
+    g.dir = DIR_RIGHT
+    g.qlen = 0
+    g.score = 0
+    g.run_xp = 0
+    g.anim = 0
+    g.tick_ms = diff_start_ms(g.diff)
+    g.dead = false
+    g.won = false
+    g.paused = false
+    spawn_apple(g)
+}
+
+fn push_dir(g: *Game, nd: i64) {
+    last := g.qlen == 0 ? g.dir : (g.qlen == 1 ? g.q0 : g.q1)
+    if nd == last { return }
+    if (nd + 2) % 4 == last { return }
+    if g.qlen == 0 {
+        g.q0 = nd
+        g.qlen = 1
+    } else if g.qlen == 1 {
+        g.q1 = nd
+        g.qlen = 2
+    }
+}
+
+fn handle_input(g: *Game) {
+    var inbuf: [32]u8
+    n := @sys(SYS_READ, 0, &inbuf[0], 32)
+    if n <= 0 { return }
+
+    var i: i64 = 0
+    for i < n {
+        c := inbuf[i]
+        if c == 3 {
+            g.quit = true
+            return
+        }
+
+        if c == 27 {
+            if i + 2 < n && inbuf[i + 1] == '[' {
+                k := inbuf[i + 2]
+                if g.state == STATE_MENU {
+                    switch k {
+                        'A' => g.menu_cur = (g.menu_cur + 3) % 4
+                        'B' => g.menu_cur = (g.menu_cur + 1) % 4
+                        'C' => if g.menu_cur == 1 { g.diff = (g.diff + 1) % 4 }
+                        'D' => if g.menu_cur == 1 { g.diff = (g.diff + 3) % 4 }
+                    }
+                } else if g.state == STATE_SKINS {
+                    switch k {
+                        'A' => g.skin_cur = (g.skin_cur + 5) % 6
+                        'B' => g.skin_cur = (g.skin_cur + 1) % 6
+                    }
+                } else if g.state == STATE_PLAY && !g.dead && !g.won && !g.paused {
+                    switch k {
+                        'A' => push_dir(g, DIR_UP)
+                        'B' => push_dir(g, DIR_DOWN)
+                        'C' => push_dir(g, DIR_RIGHT)
+                        'D' => push_dir(g, DIR_LEFT)
+                    }
+                }
+                i = i + 3
+                continue
+            }
+
+            if g.state == STATE_MENU {
+                g.quit = true
+            } else {
+                write_save(g)
+                g.state = STATE_MENU
+            }
+            return
+        }
+
+        if g.state == STATE_MENU {
+            if c == 'q' || c == 'Q' {
+                g.quit = true
+                return
+            } else if c == 'w' || c == 'W' {
+                g.menu_cur = (g.menu_cur + 3) % 4
+            } else if c == 's' || c == 'S' {
+                g.menu_cur = (g.menu_cur + 1) % 4
+            } else if c == 'd' || c == 'D' {
+                if g.menu_cur == 1 { g.diff = (g.diff + 1) % 4 }
+            } else if c == 'a' || c == 'A' {
+                if g.menu_cur == 1 { g.diff = (g.diff + 3) % 4 }
+            } else if c == ' ' || c == 10 || c == 13 {
+                if g.menu_cur == 0 {
+                    init_game(g)
+                    g.state = STATE_PLAY
+                    return
+                } else if g.menu_cur == 1 {
+                    g.diff = (g.diff + 1) % 4
+                    write_save(g)
+                } else if g.menu_cur == 2 {
+                    g.skin_cur = g.skin
+                    g.state = STATE_SKINS
+                    return
+                } else {
+                    g.quit = true
+                    return
+                }
+            }
+        } else if g.state == STATE_SKINS {
+            if c == 'q' || c == 'Q' || c == 'b' || c == 'B' {
+                g.state = STATE_MENU
+                return
+            } else if c == 'w' || c == 'W' {
+                g.skin_cur = (g.skin_cur + 5) % 6
+            } else if c == 's' || c == 'S' {
+                g.skin_cur = (g.skin_cur + 1) % 6
+            } else if c == ' ' || c == 10 || c == 13 {
+                bit := 1 << g.skin_cur
+                if (g.skin_mask & bit) != 0 {
+                    g.skin = g.skin_cur
+                    write_save(g)
+                } else {
+                    cost := skin_cost(g.skin_cur)
+                    if g.xp >= cost {
+                        g.xp = g.xp - cost
+                        g.skin_mask = g.skin_mask | bit
+                        g.skin = g.skin_cur
+                        write_save(g)
+                    }
+                }
+            }
+        } else if g.state == STATE_PLAY {
+            if c == 'q' || c == 'Q' {
+                write_save(g)
+                g.quit = true
+                return
+            }
+
+            if g.dead || g.won {
+                if c == 'r' || c == 'R' || c == ' ' || c == 10 || c == 13 {
+                    init_game(g)
+                    return
+                } else if c == 'm' || c == 'M' {
+                    g.state = STATE_MENU
+                    return
+                }
+            } else {
+                if c == 'p' || c == 'P' || c == ' ' {
+                    g.paused = !g.paused
+                    i = i + 1
+                    continue
+                }
+                if g.paused && (c == 'm' || c == 'M') {
+                    write_save(g)
+                    g.state = STATE_MENU
+                    return
+                }
+                if !g.paused {
+                    if c == 'w' || c == 'W' { push_dir(g, DIR_UP) }
+                    else if c == 's' || c == 'S' { push_dir(g, DIR_DOWN) }
+                    else if c == 'd' || c == 'D' { push_dir(g, DIR_RIGHT) }
+                    else if c == 'a' || c == 'A' { push_dir(g, DIR_LEFT) }
+                }
+            }
+        }
+        i = i + 1
+    }
+}
+
+fn step_game(g: *Game) {
+    if g.qlen > 0 {
+        g.dir = g.q0
+        g.q0 = g.q1
+        g.qlen = g.qlen - 1
+    }
+
+    var nx = g.sx[0]
+    var ny = g.sy[0]
+    switch g.dir {
+        DIR_UP => ny = ny - 1
+        DIR_RIGHT => nx = nx + 1
+        DIR_DOWN => ny = ny + 1
+        DIR_LEFT => nx = nx - 1
+    }
+
+    if nx < 0 { nx = W - 1 }
+    else if nx >= W { nx = 0 }
+    if ny < 0 { ny = H - 1 }
+    else if ny >= H { ny = 0 }
+
+    ate := nx == g.ax && ny == g.ay
+    check_len := ate ? g.len : g.len - 1
+    for i in 0..check_len {
+        if g.sx[i] == nx && g.sy[i] == ny {
+            g.dead = true
+            write_save(g)
+            return
+        }
+    }
+
+    if ate && g.len < MAX_LEN {
+        g.len = g.len + 1
+    }
+
+    var i = g.len - 1
+    for i > 0 {
+        g.sx[i] = g.sx[i - 1]
+        g.sy[i] = g.sy[i - 1]
+        i = i - 1
+    }
+    g.sx[0] = nx
+    g.sy[0] = ny
+    g.anim = g.anim + 1
+
+    if ate {
+        gain := diff_xp(g.diff)
+        g.score = g.score + 10
+        g.xp = g.xp + gain
+        g.run_xp = g.run_xp + gain
+        if g.score > g.best { g.best = g.score }
+
+        min_ms := diff_min_ms(g.diff)
+        dec := g.diff == 1 || g.diff == 2 ? 2 : 1
+        if g.tick_ms > min_ms {
+            g.tick_ms = g.tick_ms - dec
+            if g.tick_ms < min_ms { g.tick_ms = min_ms }
+        }
+
+        if g.len == MAX_LEN {
+            g.won = true
+            write_save(g)
+            return
+        }
+        spawn_apple(g)
+    }
+}
+
+fn draw_eyes(g: *Game, dir: i64) {
+    switch dir {
+        DIR_UP => put_str(g, "''")
+        DIR_DOWN => put_str(g, "..")
+        DIR_LEFT => put_str(g, ": ")
+        else => put_str(g, " :")
+    }
+}
+
+fn draw_snake_seg(g: *Game, skin: i64, seg: i64, total_len: i64, dir: i64, is_dead: bool, anim: i64) {
+    if seg == 0 {
+        if is_dead {
+            put_str(g, "\e[48;2;249;115;22;38;2;15;23;42mXX")
+            return
+        }
+        switch skin {
+            0 => put_str(g, "\e[48;2;74;222;128;38;2;10;25;15m")
+            1 => put_str(g, "\e[48;2;217;249;157;38;2;20;30;10m")
+            2 => put_str(g, "\e[48;2;34;211;238;38;2;15;23;42m")
+            3 => put_str(g, "\e[48;2;254;240;138;38;2;69;10;10m")
+            4 => put_str(g, "\e[48;2;248;250;252;38;2;15;23;42m")
+            5 => put_str(g, "\e[48;2;255;255;255;38;2;15;15;25m")
+        }
+        draw_eyes(g, dir)
+        return
+    }
+
+    is_tail := seg == total_len - 1
+    even := seg % 2 == 0
+
+    switch skin {
+        0 => {
+            if is_tail { put_str(g, "\e[48;2;21;128;61m  ") }
+            else if even { put_str(g, "\e[48;2;34;197;94m  ") }
+            else { put_str(g, "\e[48;2;22;163;74m  ") }
+        }
+        1 => {
+            if is_tail { put_str(g, "\e[48;2;101;163;13m  ") }
+            else if even { put_str(g, "\e[48;2;163;230;53m  ") }
+            else { put_str(g, "\e[48;2;234;179;8m  ") }
+        }
+        2 => {
+            if is_tail { put_str(g, "\e[48;2;107;33;168m  ") }
+            else if even { put_str(g, "\e[48;2;217;70;239m  ") }
+            else { put_str(g, "\e[48;2;147;51;234m  ") }
+        }
+        3 => {
+            if is_tail { put_str(g, "\e[48;2;153;27;27m  ") }
+            else if even { put_str(g, "\e[48;2;249;115;22m  ") }
+            else { put_str(g, "\e[48;2;220;38;38m  ") }
+        }
+        4 => {
+            if is_tail { put_str(g, "\e[48;2;71;85;105m  ") }
+            else if even { put_str(g, "\e[48;2;186;230;253m  ") }
+            else { put_str(g, "\e[48;2;125;211;252m  ") }
+        }
+        5 => {
+            c := (seg + anim) % 6
+            switch c {
+                0 => put_str(g, "\e[48;2;239;68;68m  ")
+                1 => put_str(g, "\e[48;2;249;115;22m  ")
+                2 => put_str(g, "\e[48;2;234;179;8m  ")
+                3 => put_str(g, "\e[48;2;34;197;94m  ")
+                4 => put_str(g, "\e[48;2;56;189;248m  ")
+                5 => put_str(g, "\e[48;2;168;85;247m  ")
+            }
+        }
+    }
+}
+
+fn draw_menu(g: *Game) {
+    put_str(g, "\e[K\n")
+    put_str(g, "  \e[1;38;2;74;222;128m ____  _   _    _    _  __ _____ \e[K\n")
+    put_str(g, "  / ___|| \\ | |  / \\  | |/ /| ____|\e[K\n")
+    put_str(g, "  \\___ \\|  \\| | / _ \\ | ' / |  _|  \e[K\n")
+    put_str(g, "   ___) | |\\  |/ ___ \\| . \\ | |___ \e[K\n")
+    put_str(g, "  |____/|_| \\_/_/   \\_\\_|\\_\\|_____|\e[K\n")
+    put_str(g, "  \e[0;38;2;56;189;248m       TORI EDITION // NO WALLS\e[K\n\e[K\n")
+
+    put_str(g, "  \e[38;2;148;163;184mXP: \e[1;38;2;250;204;21m")
+    put_int(g, g.xp)
+    put_str(g, "   \e[0;38;2;148;163;184mBest: \e[1;38;2;56;189;248m")
+    put_int(g, g.best)
+    put_str(g, "   \e[0;38;2;148;163;184mSkin: \e[1;38;2;74;222;128m")
+    put_str(g, skin_name(g.skin))
+    put_str(g, "\e[0m\e[K\n")
+    put_str(g, "  \e[38;2;51;65;85m═══════════════════════════════════════════\e[0m\e[K\n\e[K\n")
+
+    if g.menu_cur == 0 {
+        put_str(g, "  \e[1;38;2;74;222;128m▶  PLAY\e[0m\e[K\n")
+    } else {
+        put_str(g, "  \e[38;2;203;213;225m   PLAY\e[0m\e[K\n")
+    }
+
+    if g.menu_cur == 1 {
+        put_str(g, "  \e[1;38;2;250;204;21m▶  Difficulty:  ◄ ")
+    } else {
+        put_str(g, "  \e[38;2;203;213;225m   Difficulty:  ◄ ")
+    }
+    put_str(g, diff_name(g.diff))
+    put_str(g, " (+")
+    put_int(g, diff_xp(g.diff))
+    put_str(g, " XP/apple) ►\e[0m\e[K\n")
+
+    if g.menu_cur == 2 {
+        put_str(g, "  \e[1;38;2;217;70;239m▶  Snake skins\e[0m\e[K\n")
+    } else {
+        put_str(g, "  \e[38;2;203;213;225m   Snake skins\e[0m\e[K\n")
+    }
+
+    if g.menu_cur == 3 {
+        put_str(g, "  \e[1;38;2;248;113;113m▶  Quit\e[0m\e[K\n")
+    } else {
+        put_str(g, "  \e[38;2;203;213;225m   Quit\e[0m\e[K\n")
+    }
+
+    put_str(g, "\e[K\n  \e[38;2;51;65;85m═══════════════════════════════════════════\e[0m\e[K\n")
+    put_str(g, "  \e[38;2;148;163;184m[↑/↓] Menu  [←/→] Difficulty  [Enter] OK  [Q] Quit\e[0m\e[K")
+}
+
+fn draw_skins(g: *Game) {
+    put_str(g, "\e[K\n  \e[1;38;2;217;70;239mSKIN SHOP\e[0m   ")
+    put_str(g, "\e[38;2;148;163;184mYour XP: \e[1;38;2;250;204;21m")
+    put_int(g, g.xp)
+    put_str(g, "\e[0m\e[K\n")
+    put_str(g, "  \e[38;2;51;65;85m═══════════════════════════════════════════════════\e[0m\e[K\n\e[K\n")
+
+    for i in 0..6 {
+        if i == g.skin_cur {
+            put_str(g, "  \e[1;38;2;250;204;21m▶ \e[0m")
+        } else {
+            put_str(g, "    ")
+        }
+
+        for k in 0..5 {
+            seg := 4 - k
+            draw_snake_seg(g, i, seg, 5, DIR_RIGHT, false, 0)
+        }
+        put_str(g, "\e[0m  ")
+
+        if i == g.skin_cur {
+            put_str(g, "\e[1;38;2;255;255;255m")
+        } else {
+            put_str(g, "\e[38;2;203;213;225m")
+        }
+        put_str(g, skin_name(i))
+        put_str(g, "\e[0m  ")
+
+        unlocked := (g.skin_mask & (1 << i)) != 0
+        if i == g.skin {
+            put_str(g, "\e[1;38;2;74;222;128m[ EQUIPPED ]")
+        } else if unlocked {
+            put_str(g, "\e[38;2;56;189;248m[ OWNED ]")
+        } else {
+            cost := skin_cost(i)
+            if g.xp >= cost {
+                put_str(g, "\e[1;38;2;250;204;21m[ BUY: ")
+            } else {
+                put_str(g, "\e[38;2;248;113;113m[ NEED: ")
+            }
+            put_int(g, cost)
+            put_str(g, " XP ]")
+        }
+        put_str(g, "\e[0m\e[K\n\e[K\n")
+    }
+
+    put_str(g, "  \e[38;2;51;65;85m═══════════════════════════════════════════════════\e[0m\e[K\n")
+    put_str(g, "  \e[38;2;148;163;184m[↑/↓] Select   [Enter/Space] Buy / Equip   [Esc/Q] Back\e[0m\e[K")
+}
+
+fn draw_play(g: *Game) {
+    var cell: [300]i64
+    if !g.won { cell[g.ay * W + g.ax] = -1 }
+    for i in 0..g.len {
+        cell[g.sy[i] * W + g.sx[i]] = i + 1
+    }
+
+    put_str(g, "  \e[1;38;2;74;222;128mSNAKE \e[0;38;2;100;116;139m| ")
+    put_str(g, diff_name(g.diff))
+    put_str(g, " | ")
+    put_str(g, skin_name(g.skin))
+    put_str(g, "\e[0m\e[K\n")
+
+    put_str(g, "  \e[38;2;148;163;184mScore: \e[1;38;2;250;204;21m")
+    put_int(g, g.score)
+    put_str(g, "  \e[0;38;2;148;163;184mBest: \e[1;38;2;56;189;248m")
+    put_int(g, g.best)
+    put_str(g, "  \e[0;38;2;148;163;184mXP: \e[1;38;2;217;70;239m")
+    put_int(g, g.xp)
+    put_str(g, " (+")
+    put_int(g, g.run_xp)
+    put_str(g, ")\e[0m\e[K\n")
+
+    put_str(g, "\e[38;2;45;212;191m╔")
+    for x in 0..W { put_str(g, "══") }
+    put_str(g, "╗\e[0m\e[K\n")
+
+    for y in 0..H {
+        put_str(g, "\e[38;2;45;212;191m║\e[0m")
+        for x in 0..W {
+            v := cell[y * W + x]
+            if v > 0 {
+                draw_snake_seg(g, g.skin, v - 1, g.len, g.dir, g.dead, g.anim)
+            } else if v == -1 {
+                put_str(g, "\e[48;2;239;68;68;38;2;254;242;242m' ")
+            } else {
+                if (x + y) % 2 == 0 {
+                    put_str(g, "\e[48;2;18;22;36m")
+                } else {
+                    put_str(g, "\e[48;2;25;31;50m")
+                }
+                if (x * 7 + y * 13) % 11 == 0 {
+                    put_str(g, "\e[38;2;56;70;110m· ")
+                } else {
+                    put_str(g, "  ")
+                }
+            }
+        }
+        put_str(g, "\e[0;38;2;45;212;191m║\e[0m\e[K\n")
+    }
+
+    put_str(g, "\e[38;2;45;212;191m╚")
+    for x in 0..W { put_str(g, "══") }
+    put_str(g, "╝\e[0m\e[K\n")
+
+    if g.dead {
+        put_str(g, "  \e[1;38;2;248;113;113mYOU ATE YOURSELF! \e[0;38;2;226;232;240m[Enter/R] Again  [M/Esc] Menu  [Q] Quit\e[K")
+    } else if g.won {
+        put_str(g, "  \e[1;38;2;74;222;128mTOTAL VICTORY! \e[0;38;2;226;232;240m[Enter/R] Again  [M/Esc] Menu  [Q] Quit\e[K")
+    } else if g.paused {
+        put_str(g, "  \e[1;38;2;250;204;21mPAUSED \e[0;38;2;148;163;184m[Space/P] Resume  [M/Esc] Menu  [Q] Quit\e[K")
+    } else {
+        put_str(g, "  \e[38;2;148;163;184m[Arrows/WASD] Steer  [Space/P] Pause  [Esc] Menu  [Q] Quit\e[K")
+    }
+}
+
+fn draw(g: *Game) {
+    g.flen = 0
+    if g.state != g.last_state {
+        put_str(g, "\e[2J")
+        g.last_state = g.state
+    }
+    put_str(g, "\e[H")
+    if g.state == STATE_MENU { draw_menu(g) }
+    else if g.state == STATE_SKINS { draw_skins(g) }
+    else { draw_play(g) }
+    put_str(g, "\e[J")
+    @sys(SYS_WRITE, 1, &g.frame[0], g.flen)
+}
+
+fn main() {
+    var g = Game { }
+    g.last_state = -1
+
+    var ts = Timespec { }
+    @sys(SYS_CLOCK_GETTIME, 1, &ts)
+    g.rng = (@as(u64, ts.nsec) ^ (@as(u64, ts.sec) * 6364136223846793005)) | 1
+
+    load_save(&g)
+    g.state = STATE_MENU
+    enable_raw(&g)
+
+    var next_tick = now_ms() + 100
+    for !g.quit {
+        draw(&g)
+
+        for !g.quit {
+            if g.state == STATE_PLAY && !g.paused && !g.dead && !g.won {
+                now := now_ms()
+                wait := next_tick - now
+                if wait <= 0 { break }
+
+                var pfd = Pollfd { fd: 0, events: 1, revents: 0 }
+                rc := @sys(SYS_POLL, &pfd, 1, wait)
+                if rc > 0 {
+                    old_state := g.state
+                    old_paused := g.paused
+                    handle_input(&g)
+                    if g.state != old_state || g.paused != old_paused || g.quit {
+                        if !g.paused { next_tick = now_ms() + g.tick_ms }
+                        break
+                    }
+                }
+            } else {
+                var pfd = Pollfd { fd: 0, events: 1, revents: 0 }
+                rc := @sys(SYS_POLL, &pfd, 1, 50)
+                if rc > 0 {
+                    old_state := g.state
+                    handle_input(&g)
+                    if g.state == STATE_PLAY && (old_state != STATE_PLAY || (!g.dead && !g.won && !g.paused)) {
+                        next_tick = now_ms() + g.tick_ms
+                    }
+                    break
+                }
+            }
+        }
+
+        if g.quit { break }
+        if g.state == STATE_PLAY && !g.paused && !g.dead && !g.won && now_ms() >= next_tick {
+            step_game(&g)
+            next_tick = now_ms() + g.tick_ms
+        }
+    }
+
+    write_save(&g)
+    restore_raw(&g)
+}

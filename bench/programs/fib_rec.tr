@@ -1,0 +1,13 @@
+fn fib(n: i64) -> i64 {
+    if n < 2 {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+fn main() {
+    var s = 0
+    for i in 0..25 {
+        s = s + fib(i)
+    }
+    say("fib_rec", " ", s)
+}

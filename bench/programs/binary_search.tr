@@ -1,0 +1,28 @@
+fn bsearch(p: *i64, n: i64, key: i64) -> i64 {
+    var lo = 0
+    var hi = n - 1
+    for lo <= hi {
+        mid := (lo + hi) / 2
+        if p[mid] == key {
+            return mid
+        } else if p[mid] < key {
+            lo = mid + 1
+        } else {
+            hi = mid - 1
+        }
+    }
+    return -1
+}
+fn main() {
+    var a: [10000]i64
+    for i in 0..10000 {
+        a[i] = i * 3
+    }
+    var found = 0
+    for k in 0..30000 {
+        if bsearch(&a[0], 10000, k) >= 0 {
+            found = found + 1
+        }
+    }
+    say("binary_search", " ", found)
+}

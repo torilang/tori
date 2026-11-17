@@ -1,0 +1,24 @@
+fn ndiv(n: i64) -> i64 {
+    var c = 0
+    var d = 1
+    for d * d <= n {
+        if n % d == 0 {
+            if d * d == n {
+                c = c + 1
+            } else {
+                c = c + 2
+            }
+        }
+        d = d + 1
+    }
+    return c
+}
+fn main() {
+    var t = 1
+    var i = 1
+    for ndiv(t) <= 150 {
+        i = i + 1
+        t = t + i
+    }
+    say("triangle_divisors", " ", t)
+}

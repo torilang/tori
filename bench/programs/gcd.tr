@@ -1,0 +1,19 @@
+fn gcd(a0: i64, b0: i64) -> i64 {
+    var a = a0
+    var b = b0
+    for b != 0 {
+        t := a % b
+        a = b
+        b = t
+    }
+    return a
+}
+fn main() {
+    var s = 0
+    for i in 1..300 {
+        for j in 1..300 {
+            s = s + gcd(i, j)
+        }
+    }
+    say("gcd", " ", s)
+}

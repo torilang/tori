@@ -1,0 +1,15 @@
+fn main() {
+    var comp: [50000]i64
+    var count = 0
+    for i in 2..50000 {
+        if comp[i] == 0 {
+            count = count + 1
+            var j = i * i
+            for j < 50000 {
+                comp[j] = 1
+                j = j + i
+            }
+        }
+    }
+    say("sieve", " ", count)
+}

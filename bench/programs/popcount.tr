@@ -1,0 +1,16 @@
+fn bits(x0: i64) -> i64 {
+    var x = x0
+    var c = 0
+    for x != 0 {
+        x = (x & (x - 1))
+        c = c + 1
+    }
+    return c
+}
+fn main() {
+    var s = 0
+    for i in 0..200000 {
+        s = s + bits(i)
+    }
+    say("popcount", " ", s)
+}

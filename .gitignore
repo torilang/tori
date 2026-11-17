@@ -1,0 +1,26 @@
+# Only the language itself is published: the compiler, docs, examples, benchmark.
+/*
+!/.gitignore
+!/README.md
+!/LICENSE
+!/tori.tr
+!/docs/
+!/examples/
+!/bench/
+
+# docs: only the pages and the checker
+/docs/*
+!/docs/*.md
+!/docs/check.py
+
+# examples: only sources
+/examples/*
+!/examples/*.tr
+
+# bench: scripts, programs, results
+/bench/programs/*
+!/bench/programs/*.tr
+!/bench/programs/*.rs
+!/bench/programs/*.cpp
+__pycache__/
+*.zip

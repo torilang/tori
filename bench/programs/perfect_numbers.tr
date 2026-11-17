@@ -1,0 +1,22 @@
+fn main() {
+    var found = 0
+    var total = 0
+    for n in 2..10000 {
+        var s = 1
+        var d = 2
+        for d * d <= n {
+            if n % d == 0 {
+                s = s + d
+                if d * d != n {
+                    s = s + n / d
+                }
+            }
+            d = d + 1
+        }
+        if s == n {
+            found = found + 1
+            total = total + n
+        }
+    }
+    say("perfect_numbers", " ", found, " ", total)
+}

@@ -125,13 +125,7 @@ tori run src/main.tr
 
 AMD Ryzen 7 7800X3D, Linux 7.3, g++ 16.2.1, clang++ 23.1.4, rustc 1.99.1.
 
-This measures compile speed only. Tori's generator is a simple stack machine without register allocation, so its code runs slower than optimized C++ or Rust — the trade-off is deliberate. Reproduce it:
-
-```bash
-python3 bench/gen.py      # bench/programs.dsl -> bench/programs/*.tr, *.rs, *.cpp
-python3 bench/run.py      # -> bench/results.json
-python3 bench/chart.py    # -> bench/compile-time.png
-```
+This measures compile speed only. Tori's generator is a simple stack machine without register allocation, so its code runs slower than optimized C++ or Rust — the trade-off is deliberate.
 
 ## Building from source
 
@@ -152,7 +146,6 @@ See [compiler internals](docs/10-compiler.md) for how it works: three passes, an
 tori.tr       the compiler, its runtime and the ELF/PE writers
 docs/         the documentation (python3 docs/check.py compiles every sample)
 examples/     example programs
-bench/        the compile-time benchmark
 ```
 
 ## License

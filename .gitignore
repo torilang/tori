@@ -1,4 +1,4 @@
-# Only the language itself is published: the compiler, docs, examples, benchmark.
+# Only the language itself is published: the compiler, docs, examples.
 /*
 !/.gitignore
 !/README.md
@@ -17,10 +17,8 @@
 /examples/*
 !/examples/*.tr
 
-# bench: scripts, programs, results
-/bench/programs/*
-!/bench/programs/*.tr
-!/bench/programs/*.rs
-!/bench/programs/*.cpp
+# bench: only the chart for the README
+/bench/*
+!/bench/compile-time.png
 __pycache__/
 *.zip

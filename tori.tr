@@ -383,6 +383,7 @@ struct G {
     cc_at: i64           // setcc al ; movzx eax, al — the flags of a comparison are still live
     cc_end: i64
     cc: i64              // the setcc byte
+    nitro: bool          // --nitro: the program's memory is not zeroed (the runtime's still is)
 }
 
 // ---------------------------------------------------------------- OS the compiler runs on
@@ -758,6 +759,9 @@ fn emit_divc(g: *G, d: i64, rem: bool) {
         ex(g, "48 29 C1 48 89 C8")
     }
 }
+
+// --nitro: the program's locals are not zeroed (the runtime is always compiled honestly)
+fn no_zero(g: *G) -> bool { return g.nitro && g.cur_mod != 0 }
 
 fn log2_of(v: i64) -> i64 {             // v = 2^k, k >= 1 -> k; otherwise 0
     if v < 2 || (v & (v - 1)) != 0 { return 0 }
@@ -3422,11 +3426,13 @@ fn pp_pack(g: *G, t: i64) {              // Pack { field: value, ... }
     if !expect(g, C_LB, "expected { after the struct name") { return }
     size := tsize(g, t)
     off := alloc_local(g, size)
-    ex(g, "48 8D BD")                     // zero-init the whole pack
-    e32(g, off)
-    eb(g, 0xB9)
-    e32(g, size)
-    ex(g, "31 C0 F3 AA")
+    if !no_zero(g) {
+        ex(g, "48 8D BD")                 // zero-init the whole pack
+        e32(g, off)
+        eb(g, 0xB9)
+        e32(g, size)
+        ex(g, "31 C0 F3 AA")
+    }
     for g.tok != C_RB {
         var m = -1
         if g.tok == T_IDENT { m = mem_find(g, g.tok_ptr, g.tok_len, t) }
@@ -3486,11 +3492,14 @@ fn pp_call(g: *G, fi: i64, recv: bool) {
         // aggregate result: a buffer in the caller's frame, its address is a hidden first argument
         n := tsize(g, f.ty)
         off := alloc_local(g, n)
-        ex(g, "48 8D BD")
-        e32(g, off)
-        eb(g, 0xB9)
-        e32(g, n)
-        ex(g, "31 C0 F3 AA 48 8D 85")
+        if !no_zero(g) {
+            ex(g, "48 8D BD")
+            e32(g, off)
+            eb(g, 0xB9)
+            e32(g, n)
+            ex(g, "31 C0 F3 AA")
+        }
+        ex(g, "48 8D 85")
         e32(g, off)
         eb(g, 0x50)
         if recv { ex(g, "4C 89 D8 4C 89 D2") }      // and bring it back to rax, rdx
@@ -3712,11 +3721,13 @@ fn parse_decl(g: *G, name: *u8, len: i64, mut: i64) {     // tok = := = or :
             s.val = off
             s.ty = t
             s.flags = mut
-            ex(g, "48 8D BD")
-            e32(g, off)
-            eb(g, 0xB9)
-            e32(g, n)
-            ex(g, "31 C0 F3 AA")
+            if !no_zero(g) {
+                ex(g, "48 8D BD")
+                e32(g, off)
+                eb(g, 0xB9)
+                e32(g, n)
+                ex(g, "31 C0 F3 AA")
+            }
             return
         }
         next(g)
@@ -5423,6 +5434,110 @@ const APPLE = "\n     ▄█▀\n  ▄██████▄\n ██████
 const TORII = "\e[38;5;196m\n ▀▀███▀▀▀▀▀▀▀▀▀███▀▀\n   ███▄▄▄▄▄▄▄▄▄███\n   ███         ███\n   ███         ███\n   ███         ███\n\e[0m\n  \"鳥居 (torii) is the gate, 鳥 (tori) is the bird.\n   You just walked through. Fly safe ;)\"\n\n"
 const CRAB = "\e[38;5;208m\n ▐▛███▜▌\n▝▜█████▛▘\n  ▘▘ ▝▝\n\e[0m\n  \"We fw everyone heavy, even the crabs ;)\"\n\n"
 
+const NITRO_W = 79
+const NITRO_H = 30
+const NITRO_CAR = "...................KKKKKKKKKKKKKKKKKKKKKKKKKKKK..................................................KKWWWWWWKKwwwwwwwwwwwwwwwwwwKK...............................................KKWWWWWWWWWKwwwwwwVVVwwwwwwwwwwwKK.............................SSS............KKWWWWWWWWWWWKwwwwwVVVwwwwwwwwwwwwwKK........................................KKWWWWWWWWWWWWWWKwwwwVVVwwwwwwwwwwwwwwwKK..............................KKKKKKKKRKWWWWWWWWWWWWWWKKwwwVVVwwwwwwwwwwwwwwwwKKK........................SSS.KRRKKRRRRRRRRRRRKWWWWWWWWKwwwVVVwwwwwwHHHHHHHHHHHHHKKK.........................KRK..KRRRRRRRRRRRRRRRRRRHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHKKK......................KK..KGRRRRRRRRRRRRRRRRRRRRHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHKKKK.............SSS..KK.KGGGRRRRRRRRRRRRRRRRRRRRRRHHHHHHHHHHHHHHHHHHHHHHHHHHHRRRRRKK................KK.KggGRRRRRRRRRRRRRRRRRRRRRRRRRHHHHHHHHHHHHHHRRRRRRRRRRRRRRRRRKK..............KK.KggGRRRRRRRRKKRRRRRRRRRRRRRKKKKKHRRRRRRRRRRRRRRRRRRRRRRRRRRRRRKK........SSS.KK.KgggGRRRRRRRKKKKKKRRRRRRRRK.....KRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRKK.............KgcgGRRRRRRRRKKKKKKRRRRRRK..KKKKGRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRKK...........KgggGRRKRRRRRRRRRKKRRRRRK..KGGGGGGRRRRRRRRRRRRRRRRRRRRRRRRRRRFFFFFYK...SSS.....KggGGGK.KKKKRRRRRRRRRRRRKD.KGGGGGGRRRRRRRRRRRRRRRRRRRRFFFFFFFFYYYYYK...........DKgGGGKDDDDDKKKKRRRRRRRRKDDKGgggGGGRRRRRRRRRRRRFFFFFFFFFFFFFFFYYYYYK.......DDDDDKGKKKDDDDDDDDDDKKKKRRRRKDKGgggggGGRRRRRRRRFFYYYYYFFFFFFFFFFFFFFFFFK.....SS...DDDKDDDDDDDDDDDDDDDDDKKKKDDKGggcggGGRRRRRRRRFYYYYYYFFFFFFFKKKKFFFFKKK.............DDDDDDDDDDDDDDDDDDDDDDDDKGggcggGGGRRRRRRKFYYYYFFFFKKKKKKKKKKKKK....................DDDDDDDDDDDDDDDDDDDDKGggcggGGGRRRRRKDKFFFFFFFFKKKKKKKK............................DDDDDDDDDDDDDDDDDKGggcggGGGRRRRRKDKFFFFFKKKKKGGKKK................................DDDDDDDDDDDDDDDKGggggGGGRRKKRKDKKKKKKDDDDDKKDDDD..................................DDDDDDDDDDDDKGggggGGGGKDDKKDDDDDDDDDDDDDDDDDDDDDDD................................DDDDDDDDDDKGGGGGGGKDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD...............................DDDDDDKGGGGKGKKDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD.................................DDDDKKKKDKDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD.........................................DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD................................................DDDDDDDDDDDDDDDDDDDDDDDDDDD............................................................................................"
+
+// --nitro: the car in 24-bit color, two pixels per character cell (▀ top, ▄ bottom); '.' is transparent
+fn nitro_rgb(c: u8) -> i64 {
+    switch c {
+        'K' => return 0x141416
+        'R' => return 0xE8452C
+        'H' => return 0xFF7A5C
+        'F' => return 0xC73A22
+        'W' => return 0x9ED8FF
+        'w' => return 0x5B9BD5
+        'V' => return 0xC8ECFF
+        'G' => return 0x1D1D20
+        'g' => return 0xC9CED6
+        'c' => return 0x6B7280
+        'Y' => return 0xFFE27A
+        'D' => return 0x2E3138
+        'S' => return 0x9AA3AE
+    }
+    return -1
+}
+
+fn nb_str(b: *u8, n: i64, s: str) -> i64 {
+    for i in 0..@as(i64, s.span) { b[n + i] = s[i] }
+    return n + @as(i64, s.span)
+}
+
+fn nb_num(b: *u8, n: i64, v: i64) -> i64 {     // 0..255
+    var k = n
+    if v >= 100 {
+        b[k] = @as(u8, '0' + v / 100)
+        k += 1
+    }
+    if v >= 10 {
+        b[k] = @as(u8, '0' + v / 10 % 10)
+        k += 1
+    }
+    b[k] = @as(u8, '0' + v % 10)
+    return k + 1
+}
+
+fn nb_col(b: *u8, n: i64, fg: bool, v: i64) -> i64 {     // \e[38;2;r;g;bm | \e[48;2;r;g;bm
+    var k = nb_str(b, n, fg ? "\e[38;2;" : "\e[48;2;")
+    k = nb_num(b, k, v >> 16)
+    k = nb_str(b, k, ";")
+    k = nb_num(b, k, (v >> 8) & 255)
+    k = nb_str(b, k, ";")
+    k = nb_num(b, k, v & 255)
+    return nb_str(b, k, "m")
+}
+
+fn nitro_banner() {
+    if @os("win") {                      // UTF-8 and escape sequences in the Windows console
+        @win("SetConsoleOutputCP", 65001)
+        h := @win("GetStdHandle", -11)
+        var m: u32 = 0
+        if @as(u32, @win("GetConsoleMode", h, &m)) != 0 { @win("SetConsoleMode", h, @as(i64, m) | 4) }
+    }
+    b := mem(0x40000)
+    var n = nb_str(b, 0, "\n")
+    var y = 0
+    for y < NITRO_H {
+        var cf = -2                      // the colors set now; -1 — the terminal's own background
+        var cb = -2
+        for x in 0..NITRO_W {
+            t := nitro_rgb(NITRO_CAR[y * NITRO_W + x])
+            var u = -1
+            if y + 1 < NITRO_H { u = nitro_rgb(NITRO_CAR[(y + 1) * NITRO_W + x]) }
+            if t < 0 && u < 0 {
+                if cb != -1 {
+                    n = nb_str(b, n, "\e[49m")
+                    cb = -1
+                }
+                n = nb_str(b, n, " ")
+                continue
+            }
+            var f = t
+            var bg = u
+            var glyph = "▀"
+            if t < 0 {
+                f = u
+                bg = -1
+                glyph = "▄"
+            }
+            if f != cf {
+                n = nb_col(b, n, true, f)
+                cf = f
+            }
+            if bg != cb {
+                if bg < 0 { n = nb_str(b, n, "\e[49m") } else { n = nb_col(b, n, false, bg) }
+                cb = bg
+            }
+            n = nb_str(b, n, glyph)
+        }
+        n = nb_str(b, n, "\e[0m\n")
+        y += 2
+    }
+    n = nb_str(b, n, "\n  \e[1;38;2;232;69;44m\"Скорость требует жертв, но ты всё равно предатель\"\e[0m\n")
+    n = nb_str(b, n, "  \e[38;2;138;137;131m--nitro: your variables, struct fields and return buffers are no longer zeroed\e[0m\n\n")
+    fput(1, b[0..n])
+}
+
 fn clen(p: *u8) -> i64 {
     var n = 0
     for p[n] != 0 { n = n + 1 }
@@ -6303,6 +6418,9 @@ fn main() -> i32 {
             }
         } else if *@as(*u32, o) == 0x6B702D2D && o[4] == 'g' && o[5] == '=' {   // "--pkg="
             add_pkg(g, o + 6)
+        } else if *@as(*u32, o) == 0x696E2D2D && o[4] == 't' && o[5] == 'r' && o[6] == 'o' && o[7] == 0 {   // "--nitro"
+            if !g.nitro { nitro_banner() }
+            g.nitro = true
         } else {
             if mode == 1 { break }
             err(g, "unknown argument: after the file come --os=lin, --os=win, --pkg=name=folder")

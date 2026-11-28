@@ -5533,7 +5533,7 @@ fn nitro_banner() {
         n = nb_str(b, n, "\e[0m\n")
         y += 2
     }
-    n = nb_str(b, n, "\n  \e[1;38;2;232;69;44m\"Скорость требует жертв, но ты всё равно предатель\"\e[0m\n")
+    n = nb_str(b, n, "\n  \e[1;38;2;232;69;44m\"Speed demands sacrifices, but you are still a traitor\"\e[0m\n")
     n = nb_str(b, n, "  \e[38;2;138;137;131m--nitro: your variables, struct fields and return buffers are no longer zeroed\e[0m\n\n")
     fput(1, b[0..n])
 }

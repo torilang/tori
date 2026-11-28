@@ -5434,28 +5434,29 @@ const APPLE = "\n     ▄█▀\n  ▄██████▄\n ██████
 const TORII = "\e[38;5;196m\n ▀▀███▀▀▀▀▀▀▀▀▀███▀▀\n   ███▄▄▄▄▄▄▄▄▄███\n   ███         ███\n   ███         ███\n   ███         ███\n\e[0m\n  \"鳥居 (torii) is the gate, 鳥 (tori) is the bird.\n   You just walked through. Fly safe ;)\"\n\n"
 const CRAB = "\e[38;5;208m\n ▐▛███▜▌\n▝▜█████▛▘\n  ▘▘ ▝▝\n\e[0m\n  \"We fw everyone heavy, even the crabs ;)\"\n\n"
 
-const NITRO_W = 79
-const NITRO_H = 30
-const NITRO_CAR = "...................KKKKKKKKKKKKKKKKKKKKKKKKKKKK..................................................KKWWWWWWKKwwwwwwwwwwwwwwwwwwKK...............................................KKWWWWWWWWWKwwwwwwVVVwwwwwwwwwwwKK.............................SSS............KKWWWWWWWWWWWKwwwwwVVVwwwwwwwwwwwwwKK........................................KKWWWWWWWWWWWWWWKwwwwVVVwwwwwwwwwwwwwwwKK..............................KKKKKKKKRKWWWWWWWWWWWWWWKKwwwVVVwwwwwwwwwwwwwwwwKKK........................SSS.KRRKKRRRRRRRRRRRKWWWWWWWWKwwwVVVwwwwwwHHHHHHHHHHHHHKKK.........................KRK..KRRRRRRRRRRRRRRRRRRHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHKKK......................KK..KGRRRRRRRRRRRRRRRRRRRRHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHKKKK.............SSS..KK.KGGGRRRRRRRRRRRRRRRRRRRRRRHHHHHHHHHHHHHHHHHHHHHHHHHHHRRRRRKK................KK.KggGRRRRRRRRRRRRRRRRRRRRRRRRRHHHHHHHHHHHHHHRRRRRRRRRRRRRRRRRKK..............KK.KggGRRRRRRRRKKRRRRRRRRRRRRRKKKKKHRRRRRRRRRRRRRRRRRRRRRRRRRRRRRKK........SSS.KK.KgggGRRRRRRRKKKKKKRRRRRRRRK.....KRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRKK.............KgcgGRRRRRRRRKKKKKKRRRRRRK..KKKKGRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRKK...........KgggGRRKRRRRRRRRRKKRRRRRK..KGGGGGGRRRRRRRRRRRRRRRRRRRRRRRRRRRFFFFFYK...SSS.....KggGGGK.KKKKRRRRRRRRRRRRKD.KGGGGGGRRRRRRRRRRRRRRRRRRRRFFFFFFFFYYYYYK...........DKgGGGKDDDDDKKKKRRRRRRRRKDDKGgggGGGRRRRRRRRRRRRFFFFFFFFFFFFFFFYYYYYK.......DDDDDKGKKKDDDDDDDDDDKKKKRRRRKDKGgggggGGRRRRRRRRFFYYYYYFFFFFFFFFFFFFFFFFK.....SS...DDDKDDDDDDDDDDDDDDDDDKKKKDDKGggcggGGRRRRRRRRFYYYYYYFFFFFFFKKKKFFFFKKK.............DDDDDDDDDDDDDDDDDDDDDDDDKGggcggGGGRRRRRRKFYYYYFFFFKKKKKKKKKKKKK....................DDDDDDDDDDDDDDDDDDDDKGggcggGGGRRRRRKDKFFFFFFFFKKKKKKKK............................DDDDDDDDDDDDDDDDDKGggcggGGGRRRRRKDKFFFFFKKKKKGGKKK................................DDDDDDDDDDDDDDDKGggggGGGRRKKRKDKKKKKKDDDDDKKDDDD..................................DDDDDDDDDDDDKGggggGGGGKDDKKDDDDDDDDDDDDDDDDDDDDDDD................................DDDDDDDDDDKGGGGGGGKDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD...............................DDDDDDKGGGGKGKKDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD.................................DDDDKKKKDKDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD.........................................DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD................................................DDDDDDDDDDDDDDDDDDDDDDDDDDD............................................................................................"
+// --nitro: the hypercar from supercar_cad.py (3D lofted surfaces, z-buffer, clearcoat shading),
+// shrunk into pixel art: 120 columns for wide terminals, 80 for the rest.
+// Pixels: '.' is transparent, 0-9 A-Z a-z + / index the palette (6 hex digits per color).
+const NITRO1_W = 120
+const NITRO1_H = 42
+const NITRO1_PAL = "DFEDE1DBC29A76D6F27CAFC623BCEB24B3E028ABD71FA8D6FF8D62FF7D57FF7754FE7553EC7F5C97918F6D8291279AC2FF704EF97050FF6745FA6645FF5D41F75D3FFB5236DE6548E25339C15B459D5F556061664D5160435167424D63ED4834EA2F2FE51D27D71A25D01723C11622B62627B61521733E3B702128B2132086111B41485A3C3E45323845293544332B34272B361F26302E171D191B2313161D11101509131A0B0E140B0D12280A120B0B11070A10000910000005000000"
+const NITRO1_CAR = "................................................................................................................................................................jijjk.......................................................................................Qaccf.............hUTTTTTUTTTThhj.......................................................................................3aXYYiUhhhhhhjUUUUUUUUUUhjki.kjjhj.......................................................................................cYZYP33333..jk............m..jjjj................fOJNODF................................................................fYZXZ........kk............k.....kdbddSSddPVOOPPQDDD302457.................................................................ac.........kk............kkjhRPCEF544446F664442242024445F...........................................................................mk.........jhdQPHCE74577765444444422420244444F...........................................................................kk....iddQPHA9CE74567777766655554224200455554F............................................................................dQPCCABAAGHD64567777777666666652252002555564F.....................................................IKIIIK....88CCCCCNNPbbbPNHHJLOPEF4466777777776666677622520025555575F...........................................................JVKKKKKKIB98889CNNNNQEF544566777FFF77766666676226200255555564Fd...........PPPPPP........................................WXXXXXYYXXWVKKIGAAGJQEFF67557777FFFFF755666676226200255555544EPI88888888888888888CCN...................................PXXXXXXa.ffXYfbWVMKIGGIKLOPQQEEFF777EPOQ64565762262002444565EDNMOH888899999ABGIIIG988CN.................................fZZZYYa..neaYgvveooebOLGBBGIKMMMOPQEFTdbTFEFEE422530136EEPNQH9AGILH9BIKMMMMMMMMMMMMKA88HP............................81.QfccabIPnjknffgvyxyyywooebOLIGBABGIKLPRPOVMVMVEDDQOLMVVMMMKKG9CPPNPPNLMMMMMMMMMMMMMMMI988J...............................gfffbIlTESjleleerurtuxyyywreYWMKGB999AA989HNNLOMMMLHLMOOOOOLPmnmjhTRQNLVVMMMMMKIIIKMMLQQdro.............................ogff..i3hnEkkkkgetrtuuuruuxxeggfZWWVLHBBA9ABB9CCCCCHCCH99HHHNPdorsnjTSQPOVVMLKIIGGGIKMeRDiwv.............................klff.E3SoRhmjkmqqqrrrtttuuureeeggaYXWWVVVMMMMMMKKKKKILebOAABA98NQeolUTTRQPVVVLGGGGGBGKOQ1Dl+............................ikefsD3DDRhpjmmqqsssqqqrrrrxvgeeggcZXXXXXXXXXXXXXXWZooysniiQ8GKA889NPdhUTTRPOVVLGBGB99IVO81Q............................mjefy3EeQ3EmmmmptleoqsssqqqrrgggggfaZYYYYXXXXXXXXfgoypljkkkjRD8IMI9889NQdTTTSQPOVOJA999GMMND1............................kjgv33eg30mmmmpyP9HNPdlpsssraYacffcaaZZZZYYYYYXagvynmnnmmmkmkR18KMIA888bpjSQQQJILVVLB99BMIPQ11.....................88...PkggE0id33nmmnpoHBAAAABNPdooXXYYZaaaaaaaaaaaZZYg.wnmmRERSjmkjmQ118MMOPdpqqobIGIKIILOVLG9AKINP.............................egi0EEiESnnnsd9BABBBBAABIOVWXXYZaaaaaaaaaaaaZoyqnkEEhpSEhmmjmgA18ACipttqqseOLGGJKIJLOVJBKIIf.............................gv10RmDRpnpQHGBBAAAAABHGKMVWXXYaaaacccccccccoypnE3npjhESjmmklaW10111DdnpppdOOLIGGIKILOOIKIKa..............................j00TEinpnHBBBBBBBAAAAGIMMWWXYZaaacccccccaexrpS3EQdiiESijmkklYXH11111DxssslPNOMIGGIKKLOLKIV..............................xh00RpnqeBBBBBBBAAAAABGKMWWXXZaaaccccccfaeyqpE3RDDhmRiiimmjmbXXV81111DdlryylPPOLKIGIKKLOMIV..............................tpmnnpqdCA999AAABAAABGKMVWXXYaaacccccffagyqp33lPQDD3ipijmmklXXXXLHPQ1111DdoeNCNOLKIGIKLLKIK..............................ppnqrrqpldQPNHA999ABHKMVWXXYaaaccccfffcgyqp33lbgR033iESnmkeZYXXXWWvxpiRD11dPGAHNNJKIGILKPe..................................wwwxyyysplidQPHBGKMVWXXYaaaccccfffcgwrp30ibbh000iERnmmlaaZYXXXesqsyytooeOKIGNNNJIIBGbkT....................................uuruwxxysspmidQOWWXXXZacccccfffffrtrD0TedR303qiimmmneaaaZYXesooodPNJKKKKKIGB99JbPQUTU.....................................uuuuuuwwwxtsqnllebbaZZaacffffffvurS0DTEEiSDiiimmmnoacaaZYffZaXWMKGBGKLOObdeiinjUUUTh.......................................uuuuuuuuwwwtsspnllegfcaccfffoyqp00EEhil3RihmmmnecccaaaYYYYYZXZbdeoorxyyznTTTUUUUU...........................................uuuuuuuuwwwwtspnmlegffcaoyrrR00RhhjDDminmnpgffccaaaaaZaZfwyyyyxwtrwqhTUUUUUTT...............................................uuuuuuuuwwwwusspnlegeywqqD03ThkRDRmnnnpgcffcaaaZfooovurrrrttxxphTUUUUUUTk...................................................uuuuuuuuwwwwxtsprwuwqpD00DE33RpmnpogfffccaaafssssuttuxxxqjUTUUUUUTUmxt.......................................................uuuuuuuuwwwuuuuupqS1003hpnnnpofffffcaaaaosqquxxwqnjUTUUUUTTUjqxuu.............................................................uuuutuuuuuupqqnnqpnnpqtvfffffccaaZosqqrnkiUTTUUUTTThkqxxtuw....................................................................uuuuwqppnnnpquwuregffcaZZaZesqqpUTTUUTTTUhkpuxwtuuu.............................................................................qqrwwuuuuyxrvoooeddhihhUTTTUhjknqwxxwtuu............................................................................................yyyyynhUTUUUhjmprxzzxt..................................................................................................................................."
+const NITRO2_W = 80
+const NITRO2_H = 28
+const NITRO2_PAL = "D8E1D5B8A79667D3F361AFCD21BBEB26B1DF28A6D01BA6D5FD8961FE7D58FD7656FD754EDA815C958C8B5D879CFF6D48F86D4BFF6545F86447F95D3FF85335DB684DD75940A35E5357616C4C5163E34A38ED3531E81E27D71C26D51723C116229C4037753D37AD1D266E1E26B81521B4142090121D444C5D43455235404D323946412E342E303A252C3741171E211D241719200C141B0B0E133509110C0C11060A0F000710000000"
+const NITRO2_CAR = "...........................i............................................................WVb..........POOOPOdeg..........................................................NSSWOOOOffddddddegggff...........................................................VTT.....jj.......i....WWXPPWMMMNNDD125............................................a......ii.......geXND35555335422202446..................................................j....XNNLB135777754444222025546..................................................WWLCBFFCE4566666656672220255546......................................FHJIIIIGA9AGLLLNE64456666775556722202555546......................................TRSSSSSSRKHBBFNDEE667777EE655572320254445EMA888888888888C.......................aTTTT.laVZZcWMKJHHHLLNDEOWX66E6223036EDDC9HH89FHJJJKKKJF88L.....................WbbVGhdicZpsssqkZWWJHFFFLNMIJKLDNMKKQKKKFNXNNNJKKKKKKKKKKB8Mp....................ZbaXEPdgihkooorsssZYYRKJF999ABHGGGGGGBGIWhmmgPNMKKKHFFFJKXNit...................gZcgDPPfjilnooonooqkZZbUSRRRRRKKKKKQZXML9BLNXXddONQKJFBBBJMCNh..................ggcODN1OjilnhlnroonpcZcbUUTTTTSTSVZqmmjiNC9F98GNPPONMKJF98HK8D...................gZX3Z1DmimkAGMWXknkSVaaVVVUUUUTUkoliegjjg18IJA9WlfNMIJKJG9BKMC...................ZZ0DOOjjnW9A99AGMQRSTVVVVVVVVUcsleEddOijiL88LhmrnZJHFFJKKIFHQY...................pD0dEinXABAAAAAAJKRSUVVaaaaaakoiDOleEfiihT801CNmshMJHFFHJJJFK....................qD1dlmL9AABAAAAIKRSTVVaaabaYqqODDDfOggijZSI800DelnZMJJHFHJKHK....................oilmmWLGA999AAIKRSTVVaabbbbprEEWNDDgdijhTSSINO11CXWALMIHHJJHM......................qqsnlhXWNLAFKRSSUVaabbbbpsD3YZ30OOgjhVTTSVssmhXhMGGLGFFBQg........................qqrsssnmhXWWTSUUVabbbaktO0hOE0eggjjZVVTVkZZYMIHHHHILMXXPP..........................qqqqrrssnlhZZcYaabVZsj0DOgODgijjZVaVVUSSSRWWXZkmoffddPd.............................oqqqqrrrnmlkZcbZrrD0OieDfjjlcabVVVaccpssssssjPPddPd.................................ooqqqqrrnnllronD0DE1dljlcbbaVUZnnoqqqqmfPddPPfo......................................oqqqqrrqqonO11PljmpbbbaaVcnmoomjfdPPPPejrqq...........................................qqoqooonmlnoqccbVVUbmnmfPPPPdfimqrqq....................................................mqqqqrqppkheddddegilmqrrq...................................................................dd..............."
 
-// --nitro: the car in 24-bit color, two pixels per character cell (▀ top, ▄ bottom); '.' is transparent
-fn nitro_rgb(c: u8) -> i64 {
-    switch c {
-        'K' => return 0x141416
-        'R' => return 0xE8452C
-        'H' => return 0xFF7A5C
-        'F' => return 0xC73A22
-        'W' => return 0x9ED8FF
-        'w' => return 0x5B9BD5
-        'V' => return 0xC8ECFF
-        'G' => return 0x1D1D20
-        'g' => return 0xC9CED6
-        'c' => return 0x6B7280
-        'Y' => return 0xFFE27A
-        'D' => return 0x2E3138
-        'S' => return 0x9AA3AE
-    }
-    return -1
+fn nitro_rgb(pal: str, c: u8) -> i64 {
+    var i = -1
+    if c >= '0' && c <= '9' { i = @as(i64, c - '0') }
+    if c >= 'A' && c <= 'Z' { i = @as(i64, c - 'A') + 10 }
+    if c >= 'a' && c <= 'z' { i = @as(i64, c - 'a') + 36 }
+    if c == '+' { i = 62 }
+    if c == '/' { i = 63 }
+    if i < 0 { return -1 }
+    var v = 0
+    for k in 0..6 { v = v * 16 + hexval(pal[i * 6 + k]) }
+    return v
 }
 
 fn nb_str(b: *u8, n: i64, s: str) -> i64 {
@@ -5487,23 +5488,32 @@ fn nb_col(b: *u8, n: i64, fg: bool, v: i64) -> i64 {     // \e[38;2;r;g;bm | \e[
     return nb_str(b, k, "m")
 }
 
-fn nitro_banner() {
-    if @os("win") {                      // UTF-8 and escape sequences in the Windows console
-        @win("SetConsoleOutputCP", 65001)
+fn term_cols() -> i64 {                  // width of the terminal on stdout | 0
+    if @os("win") {
+        var info: [24]u8
         h := @win("GetStdHandle", -11)
-        var m: u32 = 0
-        if @as(u32, @win("GetConsoleMode", h, &m)) != 0 { @win("SetConsoleMode", h, @as(i64, m) | 4) }
+        if @as(u32, @win("GetConsoleScreenBufferInfo", h, &info[0])) == 0 { return 0 }
+        l := @as(i64, *@as(*i16, &info[10]))
+        r := @as(i64, *@as(*i16, &info[14]))
+        return r - l + 1
+    } else {
+        var ws: [4]u16
+        if @sys(16, 1, 0x5413, &ws[0]) != 0 { return 0 }      // ioctl TIOCGWINSZ
+        return @as(i64, ws[1])
     }
-    b := mem(0x40000)
-    var n = nb_str(b, 0, "\n")
+}
+
+// the sprite in 24-bit color, two pixels per character cell (▀ top, ▄ bottom) -> new end of b
+fn nitro_draw(b: *u8, at: i64, w: i64, h: i64, pal: str, car: str) -> i64 {
+    var n = at
     var y = 0
-    for y < NITRO_H {
+    for y < h {
         var cf = -2                      // the colors set now; -1 — the terminal's own background
         var cb = -2
-        for x in 0..NITRO_W {
-            t := nitro_rgb(NITRO_CAR[y * NITRO_W + x])
+        for x in 0..w {
+            t := nitro_rgb(pal, car[y * w + x])
             var u = -1
-            if y + 1 < NITRO_H { u = nitro_rgb(NITRO_CAR[(y + 1) * NITRO_W + x]) }
+            if y + 1 < h { u = nitro_rgb(pal, car[(y + 1) * w + x]) }
             if t < 0 && u < 0 {
                 if cb != -1 {
                     n = nb_str(b, n, "\e[49m")
@@ -5532,6 +5542,23 @@ fn nitro_banner() {
         }
         n = nb_str(b, n, "\e[0m\n")
         y += 2
+    }
+    return n
+}
+
+fn nitro_banner() {
+    if @os("win") {                      // UTF-8 and escape sequences in the Windows console
+        @win("SetConsoleOutputCP", 65001)
+        h := @win("GetStdHandle", -11)
+        var m: u32 = 0
+        if @as(u32, @win("GetConsoleMode", h, &m)) != 0 { @win("SetConsoleMode", h, @as(i64, m) | 4) }
+    }
+    b := mem(0x80000)
+    var n = nb_str(b, 0, "\n")
+    if term_cols() >= NITRO1_W + 2 {
+        n = nitro_draw(b, n, NITRO1_W, NITRO1_H, NITRO1_PAL, NITRO1_CAR)
+    } else {
+        n = nitro_draw(b, n, NITRO2_W, NITRO2_H, NITRO2_PAL, NITRO2_CAR)
     }
     n = nb_str(b, n, "\n  \e[1;38;2;232;69;44m\"Speed demands sacrifices, but you are still a traitor\"\e[0m\n")
     n = nb_str(b, n, "  \e[38;2;138;137;131m--nitro: your variables, struct fields and return buffers are no longer zeroed\e[0m\n\n")

@@ -1,6 +1,6 @@
 # 10. Compiler internals
 
-The Tori compiler is written in Tori: [`tori.tr`](../tori.tr), about 7,500 lines. It builds itself and runs on both Linux (`tori`) and Windows (`tori.exe`).
+The Tori compiler is written in Tori: [`tori.tr`](../tori.tr), about 8,100 lines. It builds itself and runs on both Linux (`tori`) and Windows (`tori.exe`).
 
 ## Bootstrapping
 
@@ -49,9 +49,9 @@ After changes, also run the documentation check: `python3 docs/check.py`.
 
 ## Speed
 
-On a Ryzen 7 7800X3D, `tori bld tori.tr` (7,500 lines, 226 KB of source) takes about **18 ms**. The compiler reports this itself: `tori bld tori.tr` prints "… in 18.15 ms" (it measures its own time with `clock_gettime`). Process startup costs almost nothing here: an empty Tori program runs in 0.1 ms.
+On a Ryzen 7 7800X3D, `tori bld tori.tr` (8,100 lines, 247 KB of source) takes about **14 ms**. The compiler reports this itself: `tori bld tori.tr` prints "… in 13.55 ms" (it measures its own time with `clock_gettime`). Process startup costs almost nothing here: an empty Tori program runs in 0.1 ms.
 
-The generator is a simple stack machine without register allocation, so the code it produces is not optimized: Tori trades runtime speed for compile speed and simplicity. A comparison with `rustc` and `g++` is in the [main README](../README.md#benchmark).
+The generator is a one-pass stack machine without register allocation. A small peephole step (below) removes the worst of the stack traffic, and the result runs at about the speed of `g++ -O0`: Tori trades the rest of the runtime speed for compile speed and simplicity. A comparison with `rustc` and `g++` is in the [main README](../README.md#benchmark).
 
 ## How it works
 
@@ -64,6 +64,7 @@ The generator is a simple stack machine without register allocation, so the code
 * **Modules are joined into one text.** The driver reads the main file, scans only its header (the `use` lines before the first declaration, `scan_uses`) and keeps reading the needed files until no new ones turn up; each file once, cycles don't matter. All files go into one buffer after the runtime, each with its own number (0 — runtime, 1 — main file) and bounds `f_start`/`f_end`. The passes go over the files in turn; the current number is `g.cur_mod`. Every name in the table has a module and a `pub` flag, and `sym_vis` decides whether it's visible from here. The lexer joins `vec.name` into one token if `vec` is a name from `use` in this file (`alias_mod`), and the name is looked up directly in module `vec` (`sym_find_in`). So `vec.Vec` works wherever the grammar expects a name, with no special rules in the parser. Names from `use util { … }` are checked after pass 1 (`check_uses`). Before loading files, `nest_toml` reads `nest.toml` next to the main file and to each package (`[deps]` → the same roots as `--pkg`; `~` is `HOME` or `USERPROFILE`).
 * **No AST.** Code is generated right during parsing, by a one-pass stack machine: the result of an expression goes into `rax`, intermediate values onto the stack.
 * **A lexer built on the 8-byte rule.** Every keyword fits into 2–8 ASCII characters (the longest, `continue`, is exactly 8). The whole word is read into one 64-bit register, extra bytes are masked off, and a keyword is recognized with a single comparison (`return` = `0x6E7275746572`).
+* **Peephole fusion without an AST.** The generator remembers where its last instructions are: `lea` of a local variable, a single load into `rax` (an immediate or `[rbp+d]`), a `setcc` after a comparison. The next construct may rewrite them while they are still the last bytes and no jump lands after them (`barrier`, the last jump target). So `x` is read with one `mov rax, [rbp+d]`; in `a + 1`, `a < b`, `arr[i]` a simple right operand goes straight into an immediate or `rcx` instead of `push`/`pop`; `x = …` and `x += …` write `[rbp+d]` directly; `if a < b` and `for a < b` jump on the comparison's flags with one `jcc`; division and remainder by a constant use shifts (a power of two) or multiplication by a magic number instead of `idiv`. Every rewrite keeps the meaning exactly: the same results, the same wraparound and rounding toward zero, division by zero still faults.
 * **Machine code is written immediately**, byte by byte. ELF64 and PE32+ are assembled by the compiler itself, without a linker.
 * **The runtime is in Tori too.** Output for `say` and `put`, input for `ask`, number printing, the heap — this is Tori source in string constants at the end of `tori.tr`: `RT_LIN` or `RT_WIN` (the OS-dependent parts: write, read, memory, exit) and `RT_COMMON` (shared). The compiler puts them in front of every program's text and compiles them together with the same generator. Runtime names aren't visible to the program; the generator calls its functions by name (`rt_print_str`, `rt_ask` and others). The compiler contains no prebuilt machine code bytes; ELF and PE headers are assembled field by field.
 * **The window part of the runtime** is `RT_GUI` (the `Window` type, key codes) plus `RT_GUI_LIN`, `RT_GUI_KEY`, `RT_GUI_X` (the X11 protocol over a socket) or `RT_GUI_WIN` (USER32 and GDI32 through `@win`). It's linked in only if the program calls `window(`: the `uses_window` function looks for it in the text, skipping strings and comments. From the window part the program sees `window`, `window_dpi`, `frame`, `Window`, `KEY_*` and `MOUSE_*`, but not the internal `rt_*` names.

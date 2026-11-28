@@ -319,6 +319,6 @@ The [`examples/`](../examples) folder has bigger programs:
 * `hello.tr` — the classic.
 * `coolsnake.tr` — snake for the terminal: a menu, four difficulty levels, a skin shop paid with XP and a save file, all with raw terminal mode through `@sys`.
 
-The biggest Tori program is the compiler itself, [`tori.tr`](../tori.tr), about 7,500 lines.
+The biggest Tori program is the compiler itself, [`tori.tr`](../tori.tr), about 8,100 lines.
 
 Next: [Compiler internals →](10-compiler.md)

@@ -368,6 +368,21 @@ struct G {
     nimp: i64
     ifix: *i64           // where IAT cell addresses sit in the code (disp32 = function number) — patched at the end
     nifix: i64
+    // peephole: what the last instructions were, so the next ones can be fused with them.
+    // A record is valid while its end == pos; code is only rewritten after barrier (the last jump target).
+    barrier: i64
+    lea_at: i64          // lea rax, [rbp+lea_d] of a local variable: [lea_at, lea_end)
+    lea_end: i64
+    lea_d: i64
+    sl_at: i64           // a single load into rax (immediate or [rbp+d]): [sl_at, sl_end)
+    sl_end: i64
+    sl_mod: i64          // offset of the byte that names rax
+    sl_add: i64          // added to that byte, it names rcx
+    sl_imm: bool
+    sl_val: i64
+    cc_at: i64           // setcc al ; movzx eax, al — the flags of a comparison are still live
+    cc_end: i64
+    cc: i64              // the setcc byte
 }
 
 // ---------------------------------------------------------------- OS the compiler runs on
@@ -634,9 +649,154 @@ fn wr64(p: *u8, at: i64, v: i64) {
 
 fn patch_at(g: *G, at: i64) {          // rel32 jump at position at -> here
     wr32(g.out, at, g.pos - at - 4)
+    g.barrier = g.pos
+}
+
+// ---- peephole: one-pass generation with a look at the last instruction
+fn rewind(g: *G, at: i64) {             // drop the code from at on; the records are no longer valid
+    g.pos = at
+    g.lea_end = -1
+    g.sl_end = -1
+    g.cc_end = -1
+}
+
+fn sl_mark(g: *G, at: i64, mod: i64, add: i64, imm: bool, v: i64) {
+    g.sl_at = at
+    g.sl_end = g.pos
+    g.sl_mod = mod
+    g.sl_add = add
+    g.sl_imm = imm
+    g.sl_val = v
+}
+
+fn lea_local(g: *G) -> bool {            // the value just computed is the address of a local variable
+    return g.lea_end == g.pos && g.barrier <= g.lea_at
+}
+
+// the right operand is one load right after the push of the left one (at pp): the push goes away.
+// -> 1: an immediate in sl_val, nothing emitted; 2: the right operand is in rcx; 0 — neither.
+// Either way the left operand is in rax and nothing is left on the stack.
+fn rhs_simple(g: *G, pp: i64, imm_ok: bool) -> i64 {
+    if g.sl_end != g.pos || g.sl_at != pp + 1 || g.barrier > pp || g.out[pp] != 0x50 { return 0 }
+    if imm_ok && g.sl_imm && g.sl_val >= -0x80000000 && g.sl_val <= 0x7FFFFFFF {
+        rewind(g, pp)
+        return 1
+    }
+    n := g.sl_end - g.sl_at
+    mod := g.sl_mod
+    add := g.sl_add
+    for i in 0..n { g.out[pp + i] = g.out[pp + 1 + i] }
+    g.out[pp + mod] = @as(u8, @as(i64, g.out[pp + mod]) + add)
+    rewind(g, pp + n)
+    return 2
+}
+
+// jump if the bool in rax is false; -> where the rel32 goes.
+// Right after a comparison: one jcc on its flags instead of setcc + movzx + test + jz.
+fn emit_jz(g: *G) -> i64 {
+    if g.cc_end == g.pos && g.barrier <= g.cc_at {
+        c := g.cc
+        rewind(g, g.cc_at)
+        eb(g, 0x0F)
+        eb(g, (c ^ 1) - 0x10)
+    } else {
+        ex(g, "48 85 C0 0F 84")
+    }
+    at := g.pos
+    g.pos += 4
+    return at
+}
+
+// signed x / d for a constant 3 <= d < 2^31 (not a power of two) without idiv: x * M >> 64 >> s,
+// rounded toward zero (Hacker's Delight, 10-1). -> M; *sh = s
+fn magic_div(d: i64, sh: *i64) -> i64 {
+    two63 := @as(u64, 1) << 63
+    ad := @as(u64, d)
+    anc := two63 - 1 - two63 % ad
+    var p = 63
+    var q1 = two63 / anc
+    var r1 = two63 - q1 * anc
+    var q2 = two63 / ad
+    var r2 = two63 - q2 * ad
+    for {
+        p += 1
+        q1 = q1 * 2
+        r1 = r1 * 2
+        if r1 >= anc {
+            q1 += 1
+            r1 -= anc
+        }
+        q2 = q2 * 2
+        r2 = r2 * 2
+        if r2 >= ad {
+            q2 += 1
+            r2 -= ad
+        }
+        delta := ad - r2
+        if !(q1 < delta || (q1 == delta && r1 == 0)) { break }
+    }
+    *sh = p - 64
+    return @as(i64, q2 + 1)
+}
+
+// rax = rax / d (or % d), signed, d — see magic_div; rcx keeps the dividend
+fn emit_divc(g: *G, d: i64, rem: bool) {
+    var s = 0
+    m := magic_div(d, &s)
+    ex(g, "48 89 C1 48 B8")               // mov rcx, rax ; mov rax, M
+    e64(g, m)
+    ex(g, "48 F7 E9")                     // imul rcx: rdx = high half of x * M
+    if m < 0 { ex(g, "48 01 CA") }        // add rdx, rcx
+    if s > 0 {
+        ex(g, "48 C1 FA")                 // sar rdx, s
+        eb(g, s)
+    }
+    ex(g, "48 89 C8 48 C1 E8 3F 48 01 D0")   // mov rax, rcx ; shr rax, 63 ; add rax, rdx — +1 for a negative x
+    if rem {
+        ex(g, "48 69 C0")                 // imul rax, rax, d ; sub rcx, rax ; mov rax, rcx
+        e32(g, d)
+        ex(g, "48 29 C1 48 89 C8")
+    }
+}
+
+fn log2_of(v: i64) -> i64 {             // v = 2^k, k >= 1 -> k; otherwise 0
+    if v < 2 || (v & (v - 1)) != 0 { return 0 }
+    var k = 0
+    for (1 << k) != v { k += 1 }
+    return k
+}
+
+// value in rax(/rdx) -> [rbp+d]
+fn emit_store_rbp(g: *G, t: i64, d: i64) {
+    k := tkind(g, t)
+    n := tsize(g, t)
+    if k == TK_PACK || k == TK_ARR {
+        ex(g, "48 8D 8D")
+        e32(g, d)
+        emit_store(g, t)
+        return
+    }
+    if k == TK_STR {
+        ex(g, "48 89 85")
+        e32(g, d)
+        ex(g, "48 89 95")
+        e32(g, d + 8)
+        return
+    }
+    if n == 8 {
+        ex(g, "48 89 85")
+    } else if n == 4 {
+        ex(g, "89 85")
+    } else if n == 2 {
+        ex(g, "66 89 85")
+    } else {
+        ex(g, "88 85")
+    }
+    e32(g, d)
 }
 
 fn patch_chain(g: *G, head: i64) {
+    g.barrier = g.pos
     var h = head
     for h != 0 {
         nx := rd32(g.out, h)
@@ -1658,13 +1818,16 @@ fn emit_rsp_sub(g: *G) -> i64 {
 }
 
 fn emit_mov_imm(g: *G, v: i64) {
+    at := g.pos
     if v >= -0x80000000 && v <= 0x7FFFFFFF {
         ex(g, "48 C7 C0")
         e32(g, v)
+        sl_mark(g, at, 2, 1, true, v)
         return
     }
     ex(g, "48 B8")
     e64(g, v)
+    sl_mark(g, at, 1, 1, true, v)
 }
 
 fn emit_strlit(g: *G, p: *u8, n: i64) {
@@ -1692,6 +1855,39 @@ fn rvalue(g: *G) {                       // lvalue (address in rax) -> value
     g.cur_lv = 0
     k := tkind(g, g.cur_type)
     n := tsize(g, g.cur_type)
+    if k != TK_PACK && k != TK_ARR && lea_local(g) {
+        d := g.lea_d
+        at := g.lea_at
+        rewind(g, at)
+        if k == TK_STR {
+            ex(g, "48 8B 95")
+            e32(g, d + 8)
+            ex(g, "48 8B 85")
+            e32(g, d)
+            return
+        }
+        var mod = 2
+        if n == 8 {
+            ex(g, "48 8B 85")
+        } else if k == TK_INT {
+            if n == 4 {
+                ex(g, "48 63 85")
+            } else {
+                mod = 3
+                if n == 2 { ex(g, "48 0F BF 85") } else { ex(g, "48 0F BE 85") }
+            }
+        } else if n == 4 {
+            mod = 1
+            ex(g, "8B 85")
+        } else if n == 2 {
+            ex(g, "0F B7 85")
+        } else {
+            ex(g, "0F B6 85")
+        }
+        e32(g, d)
+        sl_mark(g, at, mod, 8, false, 0)
+        return
+    }
     if k == TK_STR {
         ex(g, "48 8B 50 08 48 8B 00")
         return
@@ -2039,9 +2235,7 @@ fn parse_expr(g: *G) {                   // ternary ?:
     if g.tok != '?' { return }
     rvalue(g)
     need_bool(g)
-    ex(g, "48 85 C0 0F 84")
-    j1 := g.pos
-    g.pos += 4
+    j1 := emit_jz(g)
     next(g)
     parse_expr(g)
     rvalue(g)
@@ -2067,14 +2261,19 @@ fn parse_or(g: *G) {
     for g.tok == T_OR {
         rvalue(g)
         need_bool(g)
-        ex(g, "48 85 C0 0F 95 C0 0F B6 C0 0F 85")
+        if g.cc_end == g.pos && g.barrier <= g.cc_at {   // rax = 0/1 from setcc, the flags are still there: jcc
+            eb(g, 0x0F)
+            eb(g, g.cc - 0x10)
+        } else {
+            ex(g, "48 85 C0 0F 95 C0 0F B6 C0 0F 85")
+        }
         j := g.pos
         g.pos += 4
         next(g)
         parse_and(g)
         rvalue(g)
         need_bool(g)
-        ex(g, "48 85 C0 0F 95 C0 0F B6 C0")
+        if g.cc_end != g.pos || g.barrier > g.cc_at { ex(g, "48 85 C0 0F 95 C0 0F B6 C0") }
         patch_at(g, j)
         setcur(g, TI_BOOL, 0)
     }
@@ -2085,14 +2284,19 @@ fn parse_and(g: *G) {
     for g.tok == T_AND {
         rvalue(g)
         need_bool(g)
-        ex(g, "48 85 C0 0F 95 C0 0F B6 C0 0F 84")
+        if g.cc_end == g.pos && g.barrier <= g.cc_at {   // rax = 0/1 from setcc, the flags are still there: jcc
+            eb(g, 0x0F)
+            eb(g, (g.cc ^ 1) - 0x10)
+        } else {
+            ex(g, "48 85 C0 0F 95 C0 0F B6 C0 0F 84")
+        }
         j := g.pos
         g.pos += 4
         next(g)
         parse_cmp(g)
         rvalue(g)
         need_bool(g)
-        ex(g, "48 85 C0 0F 95 C0 0F B6 C0")
+        if g.cc_end != g.pos || g.barrier > g.cc_at { ex(g, "48 85 C0 0F 95 C0 0F B6 C0") }
         patch_at(g, j)
         setcur(g, TI_BOOL, 0)
     }
@@ -2164,12 +2368,13 @@ fn parse_cmp(g: *G) {
     }
     lt := g.cur_type
     pk := bin_left(g, 0)
+    pp := g.pos - 1
     next(g)
     s_want := g.want
     g.want = lt
     parse_add(g)
     g.want = s_want
-    cmp_emit(g, pk, sc)
+    cmp_emit(g, pk, sc, pp)
     setcur(g, TI_BOOL, 0)
 }
 
@@ -2196,7 +2401,7 @@ fn bin_unpack(g: *G, pk: i64) {
     }
 }
 
-fn cmp_emit(g: *G, pk: i64, sc: i64) {
+fn cmp_emit(g: *G, pk: i64, sc: i64, pp: i64) {
     bin_unpack(g, pk)
     if g.bail { return }
     w := float_pair(g)
@@ -2249,9 +2454,26 @@ fn cmp_emit(g: *G, pk: i64, sc: i64) {
             return
         }
     }
-    ex(g, "59 48 39 C1 0F")
+    simp := rhs_simple(g, pp, true)
+    if simp == 1 {
+        if g.sl_val == 0 {
+            ex(g, "48 85 C0")             // test rax, rax — the same flags as cmp rax, 0
+        } else {
+            ex(g, "48 3D")                // cmp rax, imm32
+            e32(g, g.sl_val)
+        }
+    } else if simp == 2 {
+        ex(g, "48 39 C8")                 // cmp rax, rcx
+    } else {
+        ex(g, "59 48 39 C1")              // pop rcx ; cmp rcx, rax
+    }
+    at := g.pos
+    eb(g, 0x0F)
     eb(g, cc)
     ex(g, "C0 0F B6 C0")
+    g.cc_at = at
+    g.cc_end = g.pos
+    g.cc = cc
 }
 
 fn parse_add(g: *G) {                    // + - | ^
@@ -2262,9 +2484,10 @@ fn parse_add(g: *G) {                    // + - | ^
             if t != '-' || g.tok_nl != 0 { break }
         }
         pk := bin_left(g, t)
+        pp := g.pos - 1
         next(g)
         parse_mul(g)
-        arith_emit(g, pk)
+        arith_emit(g, pk, pp)
     }
 }
 
@@ -2277,13 +2500,14 @@ fn parse_mul(g: *G) {                    // * / % << >> &
             if g.tok_nl != 0 { break }    // &x / *p on a new line — no longer binary
         }
         pk := bin_left(g, t)
+        pp := g.pos - 1
         next(g)
         parse_unary(g)
-        arith_emit(g, pk)
+        arith_emit(g, pk, pp)
     }
 }
 
-fn arith_emit(g: *G, pk: i64) {
+fn arith_emit(g: *G, pk: i64, pp: i64) {
     bin_unpack(g, pk)
     if g.bail { return }
     w := float_pair(g)
@@ -2315,16 +2539,35 @@ fn arith_emit(g: *G, pk: i64) {
             return
         }
         es := tsize(g, telem(g, g.bin_lt))
-        if es > 1 {
-            ex(g, "48 69 C0")
-            e32(g, es)
-        }
         rt = g.bin_lt
         g.bin_ll = 0
-        if op == '+' {
-            ex(g, "59 48 01 C8")
+        var simp = rhs_simple(g, pp, true)
+        if simp == 1 && g.sl_val * es >= -0x80000000 && g.sl_val * es <= 0x7FFFFFFF && g.sl_val >= -0x100000 && g.sl_val <= 0x100000 {
+            if op == '+' { ex(g, "48 05") } else { ex(g, "48 2D") }      // add / sub rax, imm32
+            e32(g, g.sl_val * es)
         } else {
-            ex(g, "48 89 C1 58 48 29 C8")
+            if simp == 1 {                // too big for imm32: into rcx after all
+                ex(g, "48 C7 C1")
+                e32(g, g.sl_val)
+                simp = 2
+            }
+            if simp == 2 {
+                if es > 1 {
+                    ex(g, "48 69 C9")     // imul rcx, rcx, es
+                    e32(g, es)
+                }
+                if op == '+' { ex(g, "48 01 C8") } else { ex(g, "48 29 C8") }
+            } else {
+                if es > 1 {
+                    ex(g, "48 69 C0")
+                    e32(g, es)
+                }
+                if op == '+' {
+                    ex(g, "59 48 01 C8")
+                } else {
+                    ex(g, "48 89 C1 58 48 29 C8")
+                }
+            }
         }
     } else {
         if (kl != TK_INT && kl != TK_UINT) || !rint {
@@ -2332,18 +2575,92 @@ fn arith_emit(g: *G, pk: i64) {
             return
         }
         if op == T_SHL || op == T_SHR {   // result type is the left operand's type
-            ex(g, "48 89 C1 58")
             rt = g.bin_lt
-            if op == T_SHL {
-                ex(g, "48 D3 E0")
-            } else if is_unsig(g, rt) {
-                ex(g, "48 D3 E8")
+            simp := rhs_simple(g, pp, true)
+            var modrm = 0xE0              // shl
+            if op == T_SHR {
+                modrm = 0xF8              // sar
+                if is_unsig(g, rt) { modrm = 0xE8 }  // shr
+            }
+            if simp == 1 {                // shift by a constant: the CPU takes the count mod 64 either way
+                ex(g, "48 C1")
+                eb(g, modrm)
+                eb(g, g.sl_val & 255)
             } else {
-                ex(g, "48 D3 F8")
+                if simp == 0 { ex(g, "48 89 C1 58") }
+                ex(g, "48 D3")
+                eb(g, modrm)
             }
         } else {
             rt = int_merge(g)
             if g.bail { return }
+            var simp = rhs_simple(g, pp, true)
+            v := g.sl_val
+            var k2 = 0
+            if simp == 1 && (op == '/' || op == '%') { k2 = log2_of(v) }
+            if simp == 1 && (op == '/' || op == '%') && k2 == 0 {    // not a power of two
+                if v >= 3 && !is_unsig(g, rt) {
+                    emit_divc(g, v, op == '%')
+                    simp = 3
+                } else {                  // idiv by rcx
+                    ex(g, "48 C7 C1")
+                    e32(g, v)
+                    simp = 2
+                }
+            }
+            if simp == 1 {
+                switch op {
+                    '+' => ex(g, "48 05")         // add rax, imm32
+                    '-' => ex(g, "48 2D")
+                    '*' => ex(g, "48 69 C0")      // imul rax, rax, imm32
+                    '|' => ex(g, "48 0D")
+                    '^' => ex(g, "48 35")
+                    '&' => ex(g, "48 25")
+                }
+                if op != '/' && op != '%' { e32(g, v) }
+                if (op == '/' || op == '%') && is_unsig(g, rt) {
+                    if op == '/' {
+                        ex(g, "48 C1 E8")         // shr rax, k
+                        eb(g, k2)
+                    } else if k2 < 31 {
+                        ex(g, "48 25")            // and rax, 2^k - 1
+                        e32(g, v - 1)
+                    } else {
+                        ex(g, "48 C7 C1")         // the mask does not fit imm32: via rcx
+                        e32(g, v)
+                        ex(g, "48 FF C9 48 21 C8")    // dec rcx ; and rax, rcx
+                    }
+                } else if op == '/' || op == '%' {
+                    // signed: round toward zero — add 2^k - 1 to a negative value first
+                    ex(g, "48 89 C1 48 C1 F9 3F 48 C1 E9")   // mov rcx, rax ; sar rcx, 63 ; shr rcx, 64 - k
+                    eb(g, 64 - k2)
+                    if op == '/' {
+                        ex(g, "48 01 C8 48 C1 F8")       // add rax, rcx ; sar rax, k
+                        eb(g, k2)
+                    } else {
+                        ex(g, "48 8D 14 08 48 81 E2")    // lea rdx, [rax+rcx] ; and rdx, -2^k
+                        e32(g, -v)
+                        ex(g, "48 29 D0")                // sub rax, rdx
+                    }
+                }
+            } else if simp == 2 {
+                switch op {
+                    '+' => ex(g, "48 01 C8")
+                    '-' => ex(g, "48 29 C8")
+                    '*' => ex(g, "48 0F AF C1")
+                    '|' => ex(g, "48 09 C8")
+                    '^' => ex(g, "48 31 C8")
+                    '&' => ex(g, "48 21 C8")
+                    else => {
+                        if is_unsig(g, rt) {
+                            ex(g, "31 D2 48 F7 F1")
+                        } else {
+                            ex(g, "48 99 48 F7 F9")
+                        }
+                        if op == '%' { ex(g, "48 89 D0") }
+                    }
+                }
+            } else if simp == 0 {
             switch op {
                 '+' => ex(g, "59 48 01 C8")
                 '-' => ex(g, "48 89 C1 58 48 29 C8")
@@ -2360,6 +2677,7 @@ fn arith_emit(g: *G, pk: i64) {
                     }
                     if op == '%' { ex(g, "48 89 D0") }
                 }
+            }
             }
         }
     }
@@ -2413,7 +2731,16 @@ fn parse_unary(g: *G) {
         parse_unary(g)
         rvalue(g)
         need_bool(g)
-        ex(g, "48 85 C0 0F 94 C0 0F B6 C0")
+        if g.cc_end == g.pos && g.barrier <= g.cc_at {      // !(a < b) — the opposite setcc
+            g.cc = g.cc ^ 1
+            g.out[g.cc_at + 1] = @as(u8, g.cc)
+        } else {
+            at := g.pos
+            ex(g, "48 85 C0 0F 94 C0 0F B6 C0")
+            g.cc_at = at + 3
+            g.cc_end = g.pos
+            g.cc = 0x94
+        }
         setcur(g, TI_BOOL, 0)
         return
     }
@@ -2482,6 +2809,7 @@ fn parse_postfix(g: *G) {
         } else if k == TK_STR {           // str byte: readable, not writable
             via = 2
         }
+        ip := g.pos
         eb(g, 0x50)
         next(g)
         s_want := g.want
@@ -2507,11 +2835,39 @@ fn parse_postfix(g: *G) {
         g.cur_lv = 1
         g.cur_lit = 0
         es := tsize(g, et)
-        if es != 1 {
-            ex(g, "48 69 C0")
-            e32(g, es)
+        var simp = rhs_simple(g, ip, true)
+        if simp == 1 && g.sl_val >= -0x100000 && g.sl_val <= 0x100000 && g.sl_val * es >= -0x80000000 && g.sl_val * es <= 0x7FFFFFFF {
+            if g.sl_val != 0 {
+                ex(g, "48 05")            // add rax, index * es
+                e32(g, g.sl_val * es)
+            }
+        } else {
+            if simp == 1 {
+                ex(g, "48 C7 C1")
+                e32(g, g.sl_val)
+                simp = 2
+            }
+            if simp == 2 {
+                if es == 1 || es == 2 || es == 4 || es == 8 {
+                    var sib = 0x08            // lea rax, [rax + rcx*es]
+                    if es == 2 { sib = 0x48 }
+                    if es == 4 { sib = 0x88 }
+                    if es == 8 { sib = 0xC8 }
+                    ex(g, "48 8D 04")
+                    eb(g, sib)
+                } else {
+                    ex(g, "48 69 C9")     // imul rcx, rcx, es
+                    e32(g, es)
+                    ex(g, "48 01 C8")
+                }
+            } else {
+                if es != 1 {
+                    ex(g, "48 69 C0")
+                    e32(g, es)
+                }
+                ex(g, "59 48 01 C8")
+            }
         }
-        ex(g, "59 48 01 C8")
     }
 }
 
@@ -2984,12 +3340,15 @@ fn pp_ident(g: *G) {
     s := sy(g, i)
     k := s.kind
     if k == SK_VAR {
+        g.lea_at = g.pos
         ex(g, "48 8D 85")
         g.cur_type = s.ty
         g.cur_mut = s.flags
         g.cur_via = 0
         g.cur_lv = 1
         e32(g, s.val)
+        g.lea_end = g.pos
+        g.lea_d = s.val
         next(g)
         return
     }
@@ -3271,22 +3630,35 @@ fn parse_stmt(g: *G) {
         if !can_assign(g) { return }
         op := g.tok_val
         ct := g.cur_type
-        eb(g, 0x50)                       // address
+        local := lea_local(g)             // a local variable: no address needed, x lives at [rbp+d]
+        d := g.lea_d
+        if !local { eb(g, 0x50) }         // address
         pk := bin_left(g, op)             // the value of x is the left operand
+        pp := g.pos - 1
         if g.bail { return }
         next(g)
         parse_expr(g)
-        arith_emit(g, pk)
+        arith_emit(g, pk, pp)
         if g.bail { return }
         crt := coerce(g, ct)
-        eb(g, 0x59)
-        emit_store(g, crt)
+        if local {
+            emit_store_rbp(g, crt, d)
+        } else {
+            eb(g, 0x59)
+            emit_store(g, crt)
+        }
         return
     }
     if g.tok != C_ASSIGN { return }
     if !can_assign(g) { return }
     lt := g.cur_type
-    eb(g, 0x50)
+    local := lea_local(g)
+    d := g.lea_d
+    if local {
+        rewind(g, g.lea_at)
+    } else {
+        eb(g, 0x50)
+    }
     next(g)
     s_want := g.want
     g.want = lt
@@ -3294,8 +3666,12 @@ fn parse_stmt(g: *G) {
     g.want = s_want
     rvalue(g)
     rt := coerce(g, lt)
-    eb(g, 0x59)
-    emit_store(g, rt)
+    if local {
+        emit_store_rbp(g, rt, d)
+    } else {
+        eb(g, 0x59)
+        emit_store(g, rt)
+    }
 }
 
 fn can_assign(g: *G) -> bool {           // is the left of = (or +=) a mutable place?
@@ -3357,9 +3733,7 @@ fn parse_decl(g: *G, name: *u8, len: i64, mut: i64) {     // tok = := = or :
     s.val = off
     s.ty = t
     s.flags = mut
-    ex(g, "48 8D 8D")
-    e32(g, off)
-    emit_store(g, t)
+    emit_store_rbp(g, t, off)
 }
 
 fn stmt_if(g: *G) {
@@ -3371,9 +3745,7 @@ fn stmt_if(g: *G) {
     parse_expr(g)
     rvalue(g)
     need_bool(g)
-    ex(g, "48 85 C0 0F 84")
-    j := g.pos
-    g.pos += 4
+    j := emit_jz(g)
     parse_block(g)
     if g.tok != T_ELSE {
         patch_at(g, j)
@@ -3443,6 +3815,7 @@ fn stmt_for(g: *G) {
     g.loop_depth += 1
     next(g)
     var exitp = 0                         // exit patch
+    g.barrier = g.pos
     var top = g.pos                       // loop start
     var ranged = false
     var ctr = 0
@@ -3484,6 +3857,7 @@ fn stmt_for(g: *G) {
             s := sy(g, sym_add(g, n1p, n1l, SK_VAR))
             s.val = ctr
             s.ty = TI_I64
+            g.barrier = g.pos
             top = g.pos
             ex(g, "48 8B 85")
             e32(g, ctr)
@@ -3533,6 +3907,7 @@ fn stmt_for(g: *G) {
                 ix.val = ctr
                 ix.ty = TI_I64
             }
+            g.barrier = g.pos
             top = g.pos
             ex(g, "48 8B 85")
             e32(g, ctr)
@@ -3551,18 +3926,14 @@ fn stmt_for(g: *G) {
             g.cur_lv = 1
             g.cur_lit = 0
             rvalue(g)
-            ex(g, "48 8D 8D")
-            e32(g, xoff)
-            emit_store(g, et)
+            emit_store_rbp(g, et, xoff)
             ranged = true
         }
     } else if g.tok != C_LB {             // for condition { }
         parse_expr(g)
         rvalue(g)
         need_bool(g)
-        ex(g, "48 85 C0 0F 84")
-        exitp = g.pos
-        g.pos += 4
+        exitp = emit_jz(g)
     }
     parse_block(g)
     patch_chain(g, g.nxt_chain)

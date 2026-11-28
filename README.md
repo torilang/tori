@@ -11,7 +11,7 @@ Static types · no runtime · no libc · no linker · self-hosted · Linux and W
 [![platforms](https://img.shields.io/badge/platforms-linux%20x86--64%20%7C%20windows%20x64-8A8983)](#install)
 [![docs](https://img.shields.io/badge/docs-read-E8452C)](docs/README.md)
 
-<img src="bench/compile-time.png" alt="Compile time of 30 programs: tori 27 ms, g++ -O0 1.20 s, rustc 1.22 s, clang++ -O2 1.68 s" width="820">
+<img src="bench/compile-time.png" alt="Compile time of 30 programs: tori 23 ms, rustc 1.06 s, g++ -O0 1.17 s, clang++ -O2 1.55 s" width="820">
 
 </div>
 
@@ -42,7 +42,7 @@ distance² = 25
 
 ## Why Tori
 
-* **Instant builds.** `tori` parses and writes x86-64 machine code in one go — no AST, no IR, no linker. A typical program builds in under a millisecond; the 7,500-line compiler builds itself in about 18 ms.
+* **Instant builds.** `tori` parses and writes x86-64 machine code in one go — no AST, no IR, no linker. A typical program builds in under a millisecond; the 8,100-line compiler builds itself in about 14 ms.
 * **Real executables, nothing attached.** The output is a static ELF64 or a PE32+ `.exe`. Hello world is about 1 KB. No libc, no C runtime, no dependencies to install.
 * **Small, strict and predictable.** Immutable by default, no implicit lossy conversions, zeroed memory, structs, enums, pointers, methods, modules. No garbage collector, no exceptions, no hidden costs.
 * **Close to the metal.** Talk to the kernel directly with `@sys`, call any Windows DLL with `@win`, and pick the branch per OS at compile time with `if @os("win")`.
@@ -115,17 +115,17 @@ tori run src/main.tr
 
 | Compiler | 30 programs | Per program (median) | vs Tori |
 | :--- | ---: | ---: | ---: |
-| **tori** | **27 ms** | **0.9 ms** | **1×** |
-| g++ -O0 | 1.20 s | 40 ms | 44× |
-| rustc | 1.22 s | 40 ms | 45× |
-| rustc -O | 1.47 s | 48 ms | 54× |
-| g++ -O2 | 1.48 s | 48 ms | 55× |
-| clang++ -O0 | 1.51 s | 50 ms | 56× |
-| clang++ -O2 | 1.68 s | 56 ms | 62× |
+| **tori** | **23 ms** | **0.75 ms** | **1×** |
+| rustc | 1.06 s | 36 ms | 47× |
+| g++ -O0 | 1.17 s | 39 ms | 52× |
+| rustc -O | 1.32 s | 42 ms | 58× |
+| clang++ -O0 | 1.38 s | 46 ms | 61× |
+| g++ -O2 | 1.44 s | 47 ms | 64× |
+| clang++ -O2 | 1.55 s | 51 ms | 69× |
 
 AMD Ryzen 7 7800X3D, Linux 7.3, g++ 16.2.1, clang++ 23.1.4, rustc 1.99.1.
 
-This measures compile speed only. Tori's generator is a simple stack machine without register allocation, so its code runs slower than optimized C++ or Rust — the trade-off is deliberate.
+This measures compile speed only. Tori's generator is a one-pass stack machine with peephole fusion and no register allocation: its code runs at about the speed of `g++ -O0` and slower than optimized C++ or Rust — the trade-off is deliberate.
 
 ## Building from source
 
